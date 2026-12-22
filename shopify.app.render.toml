@@ -1,0 +1,63 @@
+# Shopify app configuration for TEST hosting on Render (render.yaml): the same app and client_id as
+# shopify.app.miracle-ai-commerce.toml, only the URLs differ. Keep the two files the same otherwise.
+# Push it with: npm run deploy -- --config render   (docs/06-deploy.md, "Test hosting on Render").
+# Afterwards `npm run dev` would move the app URLs back to a laptop tunnel: deploy this again after dev.
+client_id = "bd81724103e541e1c76748e3a06dfbfd"
+name = "Miracle AI Commerce"
+application_url = "https://miracle-ai-commerce.onrender.com"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = false
+include_config_on_deploy = true
+
+[access_scopes]
+# Admin API: read products/inventory (catalogue sync), draft orders + payment terms (Cash on Delivery and
+# payment links), orders (attribution of AI orders; needs protected customer data access), legal policies
+# (get_store_policies), themes (is the chat app embed on?).
+# Storefront API (unauthenticated_*): carts, checkout URLs, product listings and stock.
+scopes = "read_products,read_inventory,write_draft_orders,write_payment_terms,read_orders,read_legal_policies,read_themes,write_app_proxy,unauthenticated_read_product_listings,unauthenticated_read_product_inventory,unauthenticated_read_checkouts,unauthenticated_write_checkouts"
+
+[auth]
+redirect_urls = ["https://miracle-ai-commerce.onrender.com/auth/callback"]
+
+[webhooks]
+api_version = "2026-10"
+
+  # Every topic goes to one route (app/routes/webhooks.tsx): HMAC check, stored once per webhook id, then a job.
+  [[webhooks.subscriptions]]
+  uri = "/webhooks"
+  topics = [
+    "app/uninstalled",
+    "app/scopes_update",
+    "app_subscriptions/update",
+    "bulk_operations/finish",
+    "products/create",
+    "products/update",
+    "products/delete",
+    "inventory_levels/update",
+  ]
+
+  # Order topics contain customer data: Shopify accepts them only after protected customer data access is
+  # granted (Dev Dashboard → app → Settings → Access requests → Protected customer data).
+  # Payloads are reduced to hashes before storing.
+  [[webhooks.subscriptions]]
+  uri = "/webhooks"
+  topics = ["orders/create", "orders/updated", "orders/cancelled", "refunds/create"]
+
+  # Mandatory privacy webhooks for App Store apps.
+  [[webhooks.subscriptions]]
+  uri = "/webhooks"
+  compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+
+# Store chat and store MCP on the store's own domain:
+#   https://<store>/apps/miracle-commerce/chat → <app>/proxy/chat
+#   https://<store>/apps/miracle-commerce/mcp  → <app>/proxy/mcp
+[app_proxy]
+url = "/proxy"
+prefix = "apps"
+subpath = "miracle-commerce"
+
+[pos]
+embedded = false
+        

@@ -19,8 +19,11 @@ const schema = z.object({
   APP_ENCRYPTION_KEYS: z.string().min(10),
   // Key for one-way hashes of buyer identifiers (phone numbers). Never rotate it: old hashes stop matching.
   APP_HASH_SECRET: z.string().min(32),
-  // Empty: jobs run inside the web process and rate limits are per process (development only).
+  // Empty: jobs run inside the web process and rate limits are per process (development, or JOBS_INLINE below).
   REDIS_URL: z.string().optional(),
+  // Production without Redis (test hosting such as Render, docs/06-deploy.md): run jobs and schedules inside the
+  // web process, like development. One instance only, no retries. Ignored when REDIS_URL is set.
+  JOBS_INLINE: bool(false),
 
   // ---- AI (see docs/05-setup.md). ollama = local model (company default), openai = OpenAI API, none = rules only
   LLM_PROVIDER: z.enum(["ollama", "openai", "none"]).default("ollama"),

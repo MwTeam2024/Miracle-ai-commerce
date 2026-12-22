@@ -1,0 +1,43 @@
+# Render Blueprint: TEST hosting on the development store only (for example to try the AI page in ChatGPT).
+# Not the production setup (docs/06-deploy.md): one web service, no Redis, jobs run inside the web process
+# (JOBS_INLINE), no retries. Values marked "sync: false" are typed in the Render dashboard, never committed.
+# Steps: docs/06-deploy.md, "Test hosting on Render".
+services:
+  - type: web
+    name: miracle-ai-commerce # URL: https://miracle-ai-commerce.onrender.com (must match SHOPIFY_APP_URL and the toml)
+    runtime: docker
+    plan: free # sleeps after 15 idle minutes; the first request then takes about a minute
+    region: singapore
+    healthCheckPath: /healthz
+    envVars:
+      - key: SHOPIFY_APP_URL
+        value: https://miracle-ai-commerce.onrender.com
+      - key: SHOPIFY_API_KEY
+        value: bd81724103e541e1c76748e3a06dfbfd # client_id, public
+      - key: SCOPES # same as the scopes line of shopify.app.miracle-ai-commerce.toml
+        value: read_products,read_inventory,write_draft_orders,write_payment_terms,read_orders,read_legal_policies,read_themes,write_app_proxy,unauthenticated_read_product_listings,unauthenticated_read_product_inventory,unauthenticated_read_checkouts,unauthenticated_write_checkouts
+      - key: JOBS_INLINE
+        value: "true"
+      - key: LLM_PROVIDER # no Ollama on Render: rules only
+        value: none
+      - key: SMS_PROVIDER
+        value: none
+      - key: BILLING_REQUIRED
+        value: "false"
+      - key: BILLING_TEST
+        value: "true"
+      # Render documents no client-address header that it overwrites. If this one is missing, every visitor
+      # counts as "unknown" (one shared limit of 120 AI page requests a minute), which is fine for a test.
+      - key: CLIENT_IP_HEADER
+        value: true-client-ip
+      - key: LOG_LEVEL
+        value: info
+      # Secrets: the same values as the laptop's .env (same database, so the same encryption keys).
+      - key: SHOPIFY_API_SECRET
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_ENCRYPTION_KEYS
+        sync: false
+      - key: APP_HASH_SECRET
+        sync: false
