@@ -93,6 +93,26 @@ approved by Shopify for live stores, and Bulk queries must be enabled for the ap
 switches bulk queries off after 31 days without one; the app then falls back to the slower paged sync and logs a
 warning "Shopify refused the bulk product query".
 
+## Test hosting on Render
+
+For trying the app from outside the laptop (for example the AI page in ChatGPT) on the **development store only**.
+It is not the production setup above: one Render web service from [render.yaml](../render.yaml), no Redis, jobs run
+inside the web process (`JOBS_INLINE=true`, no retries, never more than one instance), no local AI model
+(`LLM_PROVIDER=none`), free plan that sleeps after 15 idle minutes (open `/healthz` once before a test).
+
+1. Render dashboard → New → Blueprint → this GitHub repository and the branch that holds `render.yaml`.
+   Keep the service name `miracle-ai-commerce`: the URL `https://miracle-ai-commerce.onrender.com` is written in
+   `render.yaml` and `shopify.app.render.toml`. If Render gives another URL, change both files.
+2. Fill in the four secrets Render asks for, with the laptop's values (same database, so the same keys):
+   `SHOPIFY_API_SECRET` (Dev Dashboard → app → Settings, or `npm run env -- pull --env-file <file>`),
+   `DATABASE_URL`, `APP_ENCRYPTION_KEYS`, `APP_HASH_SECRET` (laptop `.env`).
+3. Wait for the deploy, then `curl https://miracle-ai-commerce.onrender.com/healthz` → `{"ok":true,...}`.
+4. Point the Shopify app at Render: `npm run deploy -- --config render`. This also releases the chat theme
+   extension. A later `npm run dev` on the laptop moves the app URLs back to its tunnel; run this deploy again after.
+5. AI page for the dev store: `https://miracle-ai-commerce.onrender.com/ai/<shop>` and `/ai/<shop>/llms.txt`.
+
+The laptop and Render use the same Aiven database (5 connections each, 20 allowed on the free plan).
+
 ## Updates
 
 ```bash

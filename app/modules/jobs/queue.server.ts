@@ -4,8 +4,8 @@ import { log } from "../observability/log.server";
 import { redisConnection } from "./redis.server";
 
 // Background jobs. With REDIS_URL: BullMQ queue, run by `npm run worker` (retries with backoff).
-// Without REDIS_URL (development only): the job runs in this process right after the response, no retries,
-// and the schedules below run on timers in the web process.
+// Without REDIS_URL (development, or production with JOBS_INLINE=true on a single test instance): the job runs in
+// this process right after the response, no retries, and the schedules below run on timers in the web process.
 
 export type JobMap = {
   "full-sync": { merchantId: string };
@@ -39,7 +39,7 @@ export async function enqueue<K extends JobName>(
 ) {
   const q = getQueue();
   if (!q) {
-    if (env().NODE_ENV === "production") throw new Error("REDIS_URL is required in production");
+    if (!inlineJobsAllowed()) throw new Error("REDIS_URL is required in production (or JOBS_INLINE=true on one test instance)");
     setTimeout(async () => {
       try {
         const { runJob } = await import("./handlers.server");
@@ -73,9 +73,15 @@ declare global {
   var devSchedulerStarted: boolean | undefined;
 }
 
-/** Development without Redis: run the same schedules on timers inside the web process. */
+/** Jobs without Redis: always in development, in production only with JOBS_INLINE=true. */
+function inlineJobsAllowed() {
+  const e = env();
+  return e.NODE_ENV !== "production" || e.JOBS_INLINE;
+}
+
+/** No Redis (development, or JOBS_INLINE in production): run the same schedules on timers inside the web process. */
 export function ensureDevScheduler() {
-  if (globalThis.devSchedulerStarted || redisConnection() || process.env.NODE_ENV === "production") return;
+  if (globalThis.devSchedulerStarted || redisConnection() || !inlineJobsAllowed()) return;
   if (process.env.NODE_ENV === "test") return;
   globalThis.devSchedulerStarted = true;
   const run = (name: "nightly" | "maintenance") => () => void enqueue(name, {});

@@ -1,5 +1,6 @@
 # Shopify app configuration (Miracle AI Commerce, development app).
-# This is the only app config file: the Shopify CLI uses it by default (`npm run config:use` to pick it again).
+# This is the main app config file: the Shopify CLI uses it by default (`npm run config:use` to pick it again).
+# shopify.app.render.toml is a copy with the Render test URLs: change both files together.
 # Do not run `npm run config:link` again: it replaces this whole file with Shopify's template (scopes, webhooks
 # and app proxy are lost). If that happens, restore this file from git before `npm run dev` or `npm run deploy`.
 # See docs/05-setup.md.
