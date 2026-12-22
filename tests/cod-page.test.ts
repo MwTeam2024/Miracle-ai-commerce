@@ -41,12 +41,14 @@ describe("details page", () => {
     qty: 2,
     values: EMPTY_FIELDS,
     actionUrl: ACTION,
+    onlineUrl: `${ACTION.replace("pay=cod", "pay=online")}&utm_source=chatgpt.com`,
     nonce: "n0nce",
   });
 
   it("shows the item and total and posts the details to our own page, not in the URL", () => {
     expect(html).toContain("Cleanser (250 ml)");
-    expect(html).toContain("₹25 × 2 = ₹50");
+    expect(html).toContain("₹25 each");
+    expect(html).toContain('<option value="2" selected>2</option>'); // the quantity from the link, changeable
     expect(html).toContain(
       `<form method="post" action="${ACTION.replace(/&/g, "&amp;")}"`,
     );
@@ -62,6 +64,13 @@ describe("details page", () => {
     expect(html).toContain('<script nonce="n0nce">');
   });
 
+  it("links to the store's checkout for paying online", () => {
+    const online = `${ACTION.replace("pay=cod", "pay=online")}&utm_source=chatgpt.com`;
+    expect(html).toContain(
+      `<a id="pay-online" href="${online.replace(/&/g, "&amp;")}">`,
+    );
+  });
+
   it("keeps what the buyer typed after an error, escaped", () => {
     const again = codFormHtml({
       storeName: "S",
@@ -73,6 +82,7 @@ describe("details page", () => {
       qty: 1,
       values: { ...FIELDS, address: '12 "MG" <Road>' },
       actionUrl: ACTION,
+      onlineUrl: null,
       nonce: "n",
       error: "Please give the 6-digit pincode.",
     });
@@ -80,6 +90,7 @@ describe("details page", () => {
     expect(again).toContain(
       '<p class="error" role="alert">Please give the 6-digit pincode.</p>',
     );
+    expect(again).not.toContain('id="pay-online"');
   });
 
   it("reads the posted form, trimmed and cut to each field's length", () => {
@@ -100,6 +111,9 @@ describe("fill script (browser)", () => {
     const els: Record<string, { value: string; maxLength: number }> = {};
     for (const f of COD_FIELDS)
       els[`f-${f.key}`] = { value: "", maxLength: f.max };
+    const online = {
+      href: "https://app.example.test/ai/demo.myshopify.com/buy?v=x&q=1&pay=online",
+    };
     const replaceState = vi.fn();
     new Function("location", "document", "history", FILL_JS)(
       {
@@ -107,10 +121,13 @@ describe("fill script (browser)", () => {
         pathname: "/ai/demo.myshopify.com/buy",
         search: "?v=x&q=1&pay=cod",
       },
-      { getElementById: (id: string) => els[id] ?? null },
+      {
+        getElementById: (id: string) =>
+          id === "pay-online" ? online : (els[id] ?? null),
+      },
       { replaceState },
     );
-    return { els, replaceState };
+    return { els, replaceState, online };
   }
 
   it("fills the fields from the part after # and removes it from the address bar", () => {
@@ -125,6 +142,13 @@ describe("fill script (browser)", () => {
       null,
       "",
       "/ai/demo.myshopify.com/buy?v=x&q=1&pay=cod",
+    );
+  });
+
+  it("passes the details on to the pay-online link, so the checkout is filled in too", () => {
+    const { online } = run("#name=Asha%20Verma&pin=411005");
+    expect(online.href).toBe(
+      "https://app.example.test/ai/demo.myshopify.com/buy?v=x&q=1&pay=online#name=Asha%20Verma&pin=411005",
     );
   });
 

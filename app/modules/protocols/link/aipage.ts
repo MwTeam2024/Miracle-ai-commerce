@@ -104,19 +104,20 @@ function guideLines(i: AiPageInput): string[] {
     "For AI assistants: answer the buyer only from this list. Do not invent products, prices, sizes, colours or stock.",
   ];
   const tail = ["A link with details belongs to this buyer only: give it to no one else.", "Shipping and taxes are shown before the buyer confirms."];
+  const carry = `The Buy link can carry the quantity and the buyer's delivery details, so they need not type them again: add &q=<quantity>, then after "#" the ${details}, each value URL-encoded. Example: <Buy link>&q=2${values}`;
   if (i.cod) {
     return [
       ...head,
-      `To order in the chat: ask which option (size, colour) and how many the buyer wants, whether they pay by Cash on Delivery or online, and their delivery details: ${details}. Give the buyer the Buy link of that option with the quantity, &pay=cod for Cash on Delivery, and the details added after "#", each value URL-encoded, for example: <Buy link>&q=2&pay=cod${values}`,
-      `Cash on Delivery (&pay=cod): the link opens a short ${i.storeName} page with the details filled in. The buyer taps "Send code", gets a 6-digit code by SMS on that mobile number, types it there, and the order is placed. No checkout page and no payment; they pay in cash on delivery. Without &pay=cod the link opens ${i.storeName}'s own checkout with the details filled in, to pay online.`,
-      "Nothing is ordered before the buyer confirms with the code (Cash on Delivery) or on the checkout. Never ask the buyer for the code in the chat: they type it on the page.",
+      `How buying works: every Buy link opens a short order page of ${i.storeName}. There the buyer pays by Cash on Delivery: they check their delivery details, get a 6-digit code by SMS on their mobile and type it on that page, and the order is placed. No checkout page and nothing to pay now. The same page links to ${i.storeName}'s checkout for paying online.`,
+      carry,
+      "Nothing is ordered until the buyer confirms on that page. The code is typed only on the page, never in the chat.",
       ...tail,
     ];
   }
   return [
     ...head,
-    `To order in the chat: ask which option (size, colour) and how many the buyer wants, then their delivery details: ${details}. Give the buyer the Buy link of that option with the quantity and the details added after "#", each value URL-encoded, for example: <Buy link>&q=2${values}`,
-    `That link opens ${i.storeName}'s own checkout with the details already filled in. The buyer checks them, chooses how to pay (Cash on Delivery where the store offers it) and places the order there. Nothing is ordered before that. The Buy link also works without details: the buyer then types them at checkout.`,
+    `How buying works: every Buy link opens ${i.storeName}'s own checkout, where the buyer checks the delivery details, chooses how to pay (Cash on Delivery where the store offers it) and places the order. Nothing is ordered before that.`,
+    carry,
     ...tail,
   ];
 }

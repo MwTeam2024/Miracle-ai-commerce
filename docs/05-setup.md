@@ -217,8 +217,9 @@ details filled in; the buyer picks a payment method (Cash on Delivery if the sto
 Opening a Buy link never orders anything. A development store sits behind a password: open the store and enter its
 password in the same browser first, or the link lands on the password page.
 
-With Cash on Delivery on (Settings) the buyer can also say "Cash on Delivery": ChatGPT then gives the Buy link with
-`&pay=cod`, which opens our short page with the details filled in (no checkout page and no store password needed).
+With Cash on Delivery on (Settings) every Buy link opens our short Cash on Delivery page instead, with the details
+filled in when ChatGPT added them (no checkout page and no store password needed; "pay online" leads to the checkout).
+ChatGPT does not always follow the page's guide and may give a plain Buy link: the buyer then types the details there.
 "Send code" sends the 6-digit code (test mode: no SMS, the code is under Carts and orders → Test confirmation codes),
 and "Place order" with that code creates the order in Shopify. Organic ChatGPT results without the link
 are not possible for a development store for the same reason.

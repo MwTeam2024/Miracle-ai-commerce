@@ -56,6 +56,7 @@ describe("AI page (HTML)", () => {
   it("tells AI assistants to use only this list and the Buy links", () => {
     expect(html).toContain("answer the buyer only from this list");
     expect(html).toContain("Nothing is ordered before that.");
+    expect(html).toContain("every Buy link opens Demo Store&#39;s own checkout");
     expect(html).toContain('<meta name="robots" content="noindex">');
   });
   it("tells AI assistants to collect the delivery details in the chat and add them after #", () => {
@@ -105,12 +106,13 @@ describe("AI page (text, llms.txt)", () => {
   });
   it("offers Cash on Delivery with a code by SMS when the store has it", () => {
     const cod = aiPageText(input({ cod: true }));
-    expect(cod).toContain("&pay=cod for Cash on Delivery");
-    expect(cod).toContain("<Buy link>&q=2&pay=cod#name=Asha%20Verma");
-    expect(cod).toContain("gets a 6-digit code by SMS");
-    expect(cod).toContain("No checkout page and no payment");
-    expect(cod).toContain("Never ask the buyer for the code in the chat");
-    expect(text).not.toContain("&pay=cod"); // not offered when the store has no Cash on Delivery
+    expect(cod).toContain("every Buy link opens a short order page of Demo Store");
+    expect(cod).toContain("get a 6-digit code by SMS on their mobile");
+    expect(cod).toContain("No checkout page and nothing to pay now");
+    expect(cod).toContain("links to Demo Store's checkout for paying online");
+    expect(cod).toContain("<Buy link>&q=2#name=Asha%20Verma"); // the same link carries the details
+    expect(cod).toContain("never in the chat");
+    expect(text).not.toContain("short order page"); // not offered when the store has no Cash on Delivery
   });
   it("uses a postal code and an international phone outside India", () => {
     const other = aiPageText(input({ country: "US", currency: "USD" }));

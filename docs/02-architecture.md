@@ -95,9 +95,11 @@ created, because the synced copy can be minutes old.
   checkout permalink (`https://{store}/buy/...`, from the store's `/.well-known/ucp`; legacy `/cart/...` otherwise).
   The AI assistant asks for the delivery details in the chat and adds them after `#`, so they are filled in at
   checkout without ever reaching our server or its request log.
-  With `&pay=cod` (store has Cash on Delivery and a way to send codes) the link opens our own short page instead: the
-  details are filled in from `#`, "Send code" runs create_cart + create_checkout (cod, channel LINK) which texts a
-  6-digit code, and "Place order" runs confirm_checkout with it. No checkout page; the order exists only after the code.
+  When the store offers Cash on Delivery (switch on and a way to send codes) every Buy link opens our own short page
+  instead, also when the AI assistant ignored the page's guide (assistants treat web pages as untrusted): the details
+  are filled in from `#`, "Send code" runs create_cart + create_checkout (cod, channel LINK) which texts a 6-digit
+  code, and "Place order" runs confirm_checkout with it. No checkout page; the order exists only after the code.
+  The page links to the same Buy link with `&pay=online` (the store's checkout, details carried over).
 
 ### 4. Cart and checkout
 | Mode | When | How |

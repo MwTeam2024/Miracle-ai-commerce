@@ -1,7 +1,8 @@
-import { formatMoney, toAmount } from "../../catalog/money";
-import { doc, esc } from "./aipage";
+import { formatMoney } from "../../catalog/money";
+import { doc, esc, MAX_QTY } from "./aipage";
 
-// Cash on Delivery from an AI chat, without a checkout page (Buy link with &pay=cod). Three small pages:
+// Cash on Delivery from an AI chat, without a checkout page: what a Buy link opens when the store offers Cash on
+// Delivery (with a link to the store's checkout for paying online). Three small pages:
 //   1. details: the item and the delivery details the buyer gave in the chat (read from the part after "#" in the
 //      browser, so they never reach our server's request log), editable; "Send code" (POST).
 //   2. code: the 6-digit code sent by SMS to the buyer's mobile; "Place order" (POST).
@@ -125,6 +126,8 @@ export const FILL_JS = String.raw`(function () {
       if (v) { el.value = v.slice(0, el.maxLength > 0 ? el.maxLength : 200); break; }
     }
   }
+  var online = document.getElementById("pay-online");
+  if (online && location.hash) online.href = online.href.split("#")[0] + location.hash;
   if (location.hash && history.replaceState) history.replaceState(null, "", location.pathname + location.search);
 })();`;
 
@@ -151,14 +154,17 @@ export function codFormHtml(i: {
   qty: number;
   values: CodFields;
   actionUrl: string;
+  /** The store's checkout for paying online (the same Buy link with pay=online), or null when not offered. */
+  onlineUrl: string | null;
   nonce: string;
   error?: string;
 }) {
-  const each = toAmount(i.price);
-  const priceLine =
-    i.qty > 1 && each != null
-      ? `${formatMoney(i.price, i.currency)} × ${i.qty} = ${formatMoney(each * i.qty, i.currency)}`
-      : formatMoney(i.price, i.currency);
+  const qtyOptions = Array.from({ length: MAX_QTY }, (_, k) => k + 1)
+    .map(
+      (n) =>
+        `<option value="${n}"${n === i.qty ? " selected" : ""}>${n}</option>`,
+    )
+    .join("");
   const inputs = COD_FIELDS.map(
     (f) =>
       `<label for="f-${f.key}">${esc(f.label)}</label><input id="f-${f.key}" name="${f.key}" type="${f.type}" autocomplete="${f.autocomplete}" maxlength="${f.max}"` +
@@ -167,14 +173,16 @@ export function codFormHtml(i: {
   return doc(
     `Cash on Delivery: ${i.storeName}`,
     `<h1>Cash on Delivery order</h1>
-${itemBox({ itemName: i.itemName, imageUrl: i.imageUrl, lines: [priceLine, `Sold by ${i.storeName}. Delivery charges, if any, are shown before you confirm.`] })}
+${itemBox({ itemName: i.itemName, imageUrl: i.imageUrl, lines: [`${formatMoney(i.price, i.currency)} each`, `Sold by ${i.storeName}. The total with delivery is shown before you confirm.`] })}
 ${errorLine(i.error)}
 <form method="post" action="${esc(i.actionUrl)}" class="guide" style="margin-top:12px">
 <input type="hidden" name="step" value="send">
+<label for="f-qty">Quantity</label> <select id="f-qty" name="qty">${qtyOptions}</select>
 ${inputs}
 <p class="muted">We send a 6-digit code to this mobile number. The order is placed only after you enter it. You pay in cash when it is delivered.</p>
 <button class="btn" type="submit">Send code</button>
 </form>
+${i.onlineUrl ? `<p class="muted">Prefer to pay online? <a id="pay-online" href="${esc(i.onlineUrl)}">Continue to ${esc(i.storeName)}'s checkout</a></p>` : ""}
 <p class="muted">Sold and delivered by <a href="${esc(i.storeUrl)}">${esc(i.storeName)}</a>.</p>
 <script nonce="${esc(i.nonce)}">${FILL_JS}</script>`,
   );
