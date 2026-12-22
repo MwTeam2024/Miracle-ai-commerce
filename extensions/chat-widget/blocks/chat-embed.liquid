@@ -1,0 +1,40 @@
+{%- comment -%}
+  Miracle AI Commerce: store chat button (app embed). All requests go through the app proxy
+  /apps/miracle-commerce/chat, which Shopify signs, so the widget needs no keys.
+  Every page loads only chat-loader.js (the button); it fetches chat-widget.js (data-widget) when the
+  shopper points at or clicks the button.
+{%- endcomment -%}
+<div
+  id="miracle-commerce-chat"
+  data-widget="{{ 'chat-widget.js' | asset_url }}"
+  data-api="/apps/miracle-commerce/chat"
+  data-shop="{{ shop.permanent_domain | escape }}"
+  data-title="{{ block.settings.title | escape }}"
+  data-button="{{ block.settings.button_text | escape }}"
+  data-color="{{ block.settings.color }}"
+  data-position="{{ block.settings.position }}"
+></div>
+
+{% schema %}
+{
+  "name": "AI shopping chat",
+  "target": "body",
+  "javascript": "chat-loader.js",
+  "stylesheet": "chat-widget.css",
+  "settings": [
+    { "type": "text", "id": "title", "label": "Chat title", "default": "Shopping assistant" },
+    { "type": "text", "id": "button_text", "label": "Button text", "default": "Chat & shop" },
+    { "type": "color", "id": "color", "label": "Colour", "default": "#1a5fd0" },
+    {
+      "type": "select",
+      "id": "position",
+      "label": "Position",
+      "options": [
+        { "value": "right", "label": "Bottom right" },
+        { "value": "left", "label": "Bottom left" }
+      ],
+      "default": "right"
+    }
+  ]
+}
+{% endschema %}

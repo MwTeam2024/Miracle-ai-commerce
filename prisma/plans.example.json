@@ -1,0 +1,25 @@
+{
+  "_note": "Example only. Prices are a business decision (Karam). Copy to prisma/plans.json, edit, then run: npm run plans:seed -- prisma/plans.json",
+  "plans": [
+    {
+      "key": "starter",
+      "name": "Miracle AI Commerce Starter",
+      "priceAmount": "0.00",
+      "currency": "USD",
+      "interval": "EVERY_30_DAYS",
+      "trialDays": 0,
+      "features": ["Store chat widget", "Online checkout links"],
+      "active": false
+    },
+    {
+      "key": "growth",
+      "name": "Miracle AI Commerce Growth",
+      "priceAmount": "0.00",
+      "currency": "USD",
+      "interval": "EVERY_30_DAYS",
+      "trialDays": 14,
+      "features": ["Everything in Starter", "Cash on Delivery with OTP", "MCP access for AI assistants"],
+      "active": false
+    }
+  ]
+}

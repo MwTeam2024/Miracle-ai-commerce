@@ -1,0 +1,777 @@
+// Universal Agentic Commerce Platform: database schema (draft for Phase 1, PostgreSQL).
+// Rules:
+//  - Every merchant-owned row has merchantId; code reads through db.forMerchant(id) (see docs/02-architecture.md).
+//  - Shopify stays the source of truth: we keep Shopify IDs and snapshots, not our own prices.
+//  - Secrets and buyer data are stored encrypted ("...Enc" fields: "v<key>:<iv>:<tag>:<data>", AES-256-GCM).
+//  - Money is Decimal(12, 2) with a currency code next to it.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [pg_trgm]
+}
+
+// ============================================================ enums
+
+enum MerchantStatus {
+  INSTALLING
+  ACTIVE
+  PAUSED
+  UNINSTALLED
+  DELETED
+}
+
+enum CredentialKind {
+  OFFLINE_SESSION
+  ONLINE_SESSION
+  STOREFRONT_TOKEN
+}
+
+enum ProductStatus {
+  ACTIVE
+  DRAFT
+  ARCHIVED
+  UNLISTED
+}
+
+enum SyncSource {
+  BULK_SYNC
+  WEBHOOK
+  RECONCILE
+  LIVE_CHECK
+}
+
+enum SyncKind {
+  FULL
+  PRODUCT
+  INVENTORY
+  RECONCILE
+}
+
+enum SyncRunStatus {
+  RUNNING // bulk operation running at Shopify
+  PROCESSING // our worker is reading the result file
+  SUCCEEDED
+  FAILED
+}
+
+enum PlatformKind {
+  EXTERNAL_AI // ChatGPT, Gemini, Claude, ...
+  OWN_SURFACE // our chat widget, our MCP server
+  SHOPIFY // Shopify Agentic Storefronts, Shopify Catalog
+}
+
+enum ConnectionStatus {
+  NOT_CHECKED
+  NATIVE_SHOPIFY
+  NEEDS_MERCHANT_ACTION
+  NEEDS_OUR_REVIEW
+  ACTIVE
+  NOT_IN_REGION
+  UNSUPPORTED
+  ERROR
+  DISABLED
+}
+
+enum SubmissionStatus {
+  DRAFT
+  SUBMITTED
+  IN_REVIEW
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum Channel {
+  WIDGET
+  MCP
+  API
+  LINK
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  TOOL
+  SYSTEM
+}
+
+enum SessionStatus {
+  OPEN
+  CLOSED
+  EXPIRED
+}
+
+enum CartStatus {
+  OPEN
+  CHECKOUT_CREATED
+  CONVERTED
+  ABANDONED
+  EXPIRED
+}
+
+enum CheckoutMode {
+  SHOPIFY_CHECKOUT // Storefront API cart -> checkoutUrl
+  COD_DRAFT_ORDER // draft order, due on fulfillment, OTP confirmed
+  PAYMENT_LINK // draft order invoice URL
+  PROTOCOL_CHECKOUT // UCP / Checkout MCP, only with Shopify permission
+}
+
+enum CheckoutStatus {
+  CREATED
+  AWAITING_CONFIRMATION
+  HANDED_OFF
+  COMPLETED
+  CANCELLED
+  EXPIRED
+  FAILED
+}
+
+enum ConfirmationMethod {
+  BUTTON
+  OTP
+  PLATFORM
+}
+
+enum PaymentKind {
+  SHOPIFY_CHECKOUT
+  COD
+  PAYMENT_LINK
+  PROTOCOL
+}
+
+enum PaymentStatus {
+  PENDING
+  COD_PENDING
+  AUTHORIZED
+  PAID
+  PARTIALLY_REFUNDED
+  REFUNDED
+  VOIDED
+  FAILED
+}
+
+enum ActionStatus {
+  OK
+  DENIED
+  INVALID
+  ERROR
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  SKIPPED
+  FAILED
+}
+
+enum ActorType {
+  MERCHANT_USER
+  AGENT
+  BUYER
+  SYSTEM
+  SHOPIFY
+}
+
+enum BillingStatus {
+  PENDING
+  ACTIVE
+  CANCELLED
+  DECLINED
+  EXPIRED
+  FROZEN
+}
+
+// ============================================================ merchants
+
+model Merchant {
+  id              String         @id @default(cuid())
+  shopDomain      String         @unique // xyz.myshopify.com
+  shopifyShopId   BigInt?        @unique
+  name            String
+  primaryDomain   String?
+  email           String?
+  currency        String?        @db.VarChar(3)
+  country         String?        @db.VarChar(2)
+  timezone        String?
+  shopifyPlan     String?
+  isDevStore      Boolean        @default(false) // development/sandbox store: COD test codes allowed
+  status          MerchantStatus @default(INSTALLING)
+  onboardingStep  String? // last finished onboarding step, for the dashboard
+  installedAt     DateTime       @default(now())
+  uninstalledAt   DateTime?
+  dataDeleteAfter DateTime? // set on uninstall; data removed by shop/redact
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  credentials      ShopifyCredential[]
+  settings         MerchantSetting?
+  products         Product[]
+  variants         ProductVariant[]
+  inventory        InventorySnapshot[]
+  connections      MerchantPlatformConnection[]
+  submissions      PlatformSubmission[]
+  conversations    Conversation[]
+  commerceSessions CommerceSession[]
+  carts            Cart[]
+  cartItems        CartItem[]
+  checkouts        Checkout[]
+  orders           Order[]
+  agentActions     AgentAction[]
+  webhookEvents    WebhookEvent[]
+  payments         PaymentTransaction[]
+  auditLogs        AuditLog[]
+  billingRecords   BillingRecord[]
+  syncRuns         SyncRun[]
+
+  @@map("merchants")
+}
+
+// Shopify sessions (custom encrypted session storage) and the Storefront API token
+model ShopifyCredential {
+  id                  String         @id // Shopify session id, or "storefront_<shop>"
+  merchantId          String
+  kind                CredentialKind
+  shop                String
+  state               String?
+  isOnline            Boolean        @default(false)
+  scope               String?
+  expires             DateTime?
+  accessTokenEnc      String
+  refreshTokenEnc     String?
+  refreshTokenExpires DateTime?
+  userId              BigInt?
+  onlineInfoEnc       String? // encrypted onlineAccessInfo JSON (user name, email)
+  accountOwner        Boolean        @default(false)
+  locale              String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([shop])
+  @@index([merchantId, kind])
+  @@map("shopify_credentials")
+}
+
+model MerchantSetting {
+  id                   String    @id @default(cuid())
+  merchantId           String    @unique
+  aiShoppingEnabled    Boolean   @default(true)
+  widgetEnabled        Boolean   @default(true)
+  mcpEnabled           Boolean   @default(true) // our MCP server / plugin may show this store
+  language             String    @default("en") // en | hinglish
+  codEnabled           Boolean   @default(false)
+  codMaxAmount         Decimal?  @db.Decimal(12, 2)
+  codOtpMode           String    @default("sms") // sms | test (test never on live stores)
+  codDeliveryCharge    Decimal?  @db.Decimal(12, 2) // shipping line added to COD draft orders
+  onlinePaymentEnabled Boolean   @default(true)
+  excludedTags         String[] // products with these tags are never shown to AI
+  policies             Json? // [{type, title, url, summary}] from Shopify + merchant notes (get_store_policies)
+  policiesSyncedAt     DateTime?
+  assistantName        String    @default("Shopping assistant")
+  assistantNotes       String? // merchant's extra guidance for the assistant (tone, sizing help); max 1000 chars
+  messageRetentionDays Int       @default(30)
+  readiness            Json? // AI-readiness report (catalogue data, crawler access, structured data)
+  readinessCheckedAt   DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@map("merchant_settings")
+}
+
+// ============================================================ catalogue
+
+model Product {
+  id               String        @id @default(cuid())
+  merchantId       String
+  shopifyProductId BigInt
+  handle           String
+  title            String
+  descriptionText  String? // plain text for search; HTML is not stored
+  productType      String?
+  vendor           String?
+  tags             String[]
+  status           ProductStatus
+  publishedOnline  Boolean       @default(false)
+  onlineStoreUrl   String?
+  featuredImageUrl String?
+  images           Json? // [{url, alt}]
+  options          Json? // [{name, values[]}]
+  metafields       Json? // selected metafields only
+  category         String? // Shopify standard product taxonomy
+  minPrice         Decimal?      @db.Decimal(12, 2)
+  maxPrice         Decimal?      @db.Decimal(12, 2)
+  currency         String        @db.VarChar(3)
+  available        Boolean       @default(false)
+  excluded         Boolean       @default(false) // hidden from AI: excludedTags match or manuallyExcluded
+  manuallyExcluded Boolean       @default(false) // merchant hid it on the Products page (kept across syncs)
+  syncError        String?
+  shopifyUpdatedAt DateTime?
+  syncedAt         DateTime      @default(now())
+  deletedAt        DateTime?
+  // Lower-case text of title, vendor, type, tags, category, options and variant titles (see catalog/normalize.ts).
+  // Searched with ILIKE and trigram similarity (pg_trgm GIN index below).
+  searchText       String        @default("")
+
+  merchant Merchant         @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  variants ProductVariant[]
+
+  @@unique([merchantId, shopifyProductId])
+  @@index([merchantId, available, excluded])
+  @@index([merchantId, minPrice])
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "products_search_text_trgm")
+  @@map("products")
+}
+
+model ProductVariant {
+  id                String   @id @default(cuid())
+  merchantId        String
+  productId         String
+  shopifyVariantId  BigInt
+  inventoryItemId   BigInt?
+  title             String
+  sku               String?
+  barcode           String?
+  price             Decimal  @db.Decimal(12, 2)
+  compareAtPrice    Decimal? @db.Decimal(12, 2)
+  currency          String   @db.VarChar(3)
+  selectedOptions   Json // [{name, value}]
+  imageUrl          String?
+  availableForSale  Boolean  @default(false)
+  inventoryQuantity Int?
+  inventoryPolicy   String? // DENY | CONTINUE
+  requiresShipping  Boolean  @default(true)
+  taxable           Boolean  @default(true)
+  position          Int      @default(1)
+  syncedAt          DateTime @default(now())
+
+  merchant  Merchant            @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  product   Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  snapshots InventorySnapshot[]
+  cartItems CartItem[]
+
+  @@unique([merchantId, shopifyVariantId])
+  @@index([merchantId, inventoryItemId])
+  @@index([productId])
+  @@map("product_variants")
+}
+
+model InventorySnapshot {
+  id         String     @id @default(cuid())
+  merchantId String
+  variantId  String
+  locationId BigInt?
+  available  Int
+  source     SyncSource
+  capturedAt DateTime   @default(now())
+
+  merchant Merchant       @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  variant  ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, variantId, capturedAt])
+  @@map("inventory_snapshots")
+}
+
+// Product sync history (full bulk syncs and reconciliation runs)
+model SyncRun {
+  id               String        @id @default(cuid())
+  merchantId       String
+  kind             SyncKind
+  status           SyncRunStatus @default(RUNNING)
+  bulkOperationId  String?       @unique
+  objectCount      Int?
+  productsUpserted Int           @default(0)
+  productsDeleted  Int           @default(0)
+  error            String?
+  startedAt        DateTime      @default(now())
+  finishedAt       DateTime?
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, startedAt])
+  @@map("sync_runs")
+}
+
+// ============================================================ AI platforms
+
+model AiPlatform {
+  id             String       @id @default(cuid())
+  key            String       @unique // chatgpt, gemini, claude, shopify_agentic, own_widget, own_mcp
+  name           String
+  kind           PlatformKind
+  capabilities   Json // defaults from verified facts (see docs/01-research.md)
+  factsCheckedAt DateTime? // when someone last verified the facts
+  docsUrl        String?
+  notes          String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  connections   MerchantPlatformConnection[]
+  submissions   PlatformSubmission[]
+  conversations Conversation[]
+  orders        Order[]
+
+  @@map("ai_platforms")
+}
+
+model MerchantPlatformConnection {
+  id                String           @id @default(cuid())
+  merchantId        String
+  platformId        String
+  status            ConnectionStatus @default(NOT_CHECKED)
+  statusReason      String?
+  merchantSteps     Json? // what the merchant must do, shown in the dashboard
+  capabilities      Json? // capabilities for this merchant (region, plan...)
+  enabledByMerchant Boolean          @default(true)
+  externalRef       String?
+  lastCheckedAt     DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  merchant Merchant   @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  platform AiPlatform @relation(fields: [platformId], references: [id])
+
+  @@unique([merchantId, platformId])
+  @@map("merchant_platform_connections")
+}
+
+// Our listings on platforms (merchantId empty = one listing for all merchants, e.g. our ChatGPT plugin)
+model PlatformSubmission {
+  id          String           @id @default(cuid())
+  platformId  String
+  merchantId  String?
+  kind        String // plugin_directory, connector_directory, merchant_feed, ...
+  status      SubmissionStatus @default(DRAFT)
+  reference   String?
+  payload     Json?
+  submittedAt DateTime?
+  decidedAt   DateTime?
+  notes       String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  platform AiPlatform @relation(fields: [platformId], references: [id])
+  merchant Merchant?  @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([platformId, status])
+  @@map("platform_submissions")
+}
+
+// ============================================================ conversations
+
+// merchantId is empty when one conversation searches several merchants (our MCP plugin).
+// Carts, checkouts and orders are always per merchant.
+model Conversation {
+  id             String   @id @default(cuid())
+  merchantId     String?
+  platformId     String?
+  channel        Channel
+  externalRef    String? // platform conversation/session id, if given
+  buyerRef       String? // hashed buyer identifier, never raw
+  locale         String?
+  startedAt      DateTime @default(now())
+  lastActivityAt DateTime @default(now())
+  expiresAt      DateTime // messages deleted after this
+
+  merchant         Merchant?         @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  platform         AiPlatform?       @relation(fields: [platformId], references: [id])
+  messages         Message[]
+  commerceSessions CommerceSession[]
+  agentActions     AgentAction[]
+
+  @@index([merchantId, startedAt])
+  @@index([expiresAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String      @id @default(cuid())
+  conversationId String
+  role           MessageRole
+  content        String
+  toolName       String?
+  toolCallId     String?
+  createdAt      DateTime    @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+// One buyer + one merchant inside a conversation: holds that merchant's cart and checkouts
+model CommerceSession {
+  id             String        @id @default(cuid())
+  merchantId     String
+  conversationId String?
+  buyerRef       String?
+  status         SessionStatus @default(OPEN)
+  consentAt      DateTime? // buyer agreed to share details with the merchant
+  createdAt      DateTime      @default(now())
+  expiresAt      DateTime
+
+  merchant     Merchant      @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  carts        Cart[]
+  checkouts    Checkout[]
+
+  @@index([merchantId, status])
+  @@map("commerce_sessions")
+}
+
+// ============================================================ commerce
+
+model Cart {
+  id                String     @id @default(cuid())
+  merchantId        String
+  commerceSessionId String?
+  shopifyCartId     String?    @unique // Storefront API cart gid (with its key)
+  checkoutUrl       String?
+  status            CartStatus @default(OPEN)
+  platformKey       String?
+  currency          String     @db.VarChar(3)
+  subtotal          Decimal?   @db.Decimal(12, 2)
+  totalEstimate     Decimal?   @db.Decimal(12, 2)
+  discountCodes     String[]
+  buyerCountry      String?    @db.VarChar(2)
+  expiresAt         DateTime
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  merchant        Merchant         @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  commerceSession CommerceSession? @relation(fields: [commerceSessionId], references: [id], onDelete: SetNull)
+  items           CartItem[]
+  checkouts       Checkout[]
+
+  @@index([merchantId, status])
+  @@map("carts")
+}
+
+model CartItem {
+  id               String   @id @default(cuid())
+  merchantId       String
+  cartId           String
+  variantId        String?
+  shopifyVariantId BigInt
+  shopifyLineId    String?
+  quantity         Int
+  unitPrice        Decimal  @db.Decimal(12, 2) // price shown to the buyer when added
+  titleSnapshot    String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  merchant Merchant        @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  cart     Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant  ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@unique([cartId, shopifyVariantId])
+  @@map("cart_items")
+}
+
+model Checkout {
+  id                  String              @id @default(cuid())
+  merchantId          String
+  commerceSessionId   String?
+  cartId              String?
+  mode                CheckoutMode
+  status              CheckoutStatus      @default(CREATED)
+  platformKey         String? // surface that created it (own_widget, own_mcp, api, ...)
+  channel             Channel?
+  idempotencyKey      String              @unique
+  checkoutUrl         String?
+  shopifyDraftOrderId BigInt?
+  invoiceUrl          String?
+  currency            String              @db.VarChar(3)
+  subtotal            Decimal?            @db.Decimal(12, 2)
+  shippingTotal       Decimal?            @db.Decimal(12, 2)
+  taxTotal            Decimal?            @db.Decimal(12, 2)
+  total               Decimal?            @db.Decimal(12, 2)
+  buyerConfirmedAt    DateTime? // explicit purchase authorisation
+  confirmationMethod  ConfirmationMethod?
+  buyerDataEnc        String? // COD name/address/phone, encrypted, deleted once the order exists
+  buyerPhoneHash      String? // for COD limits per phone
+  otpHash             String?
+  otpExpiresAt        DateTime?
+  otpAttempts         Int                 @default(0)
+  otpSends            Int                 @default(0)
+  expiresAt           DateTime
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  merchant        Merchant             @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  commerceSession CommerceSession?     @relation(fields: [commerceSessionId], references: [id], onDelete: SetNull)
+  cart            Cart?                @relation(fields: [cartId], references: [id], onDelete: SetNull)
+  orders          Order[]
+  payments        PaymentTransaction[]
+
+  @@index([merchantId, status])
+  @@index([merchantId, buyerPhoneHash, createdAt])
+  @@map("checkouts")
+}
+
+// Orders that came through our surfaces (others are not copied)
+model Order {
+  id                String    @id @default(cuid())
+  merchantId        String
+  shopifyOrderId    BigInt
+  name              String // "#1001"
+  checkoutId        String?
+  platformId        String?
+  channel           Channel?
+  financialStatus   String?
+  fulfillmentStatus String?
+  currency          String    @db.VarChar(3)
+  totalPrice        Decimal   @db.Decimal(12, 2)
+  refundedAmount    Decimal   @default(0) @db.Decimal(12, 2)
+  cancelledAt       DateTime?
+  processedAt       DateTime?
+  shopifyUpdatedAt  DateTime?
+  buyerPhoneHash    String? // for "where is my order" lookups; never the raw value
+  buyerEmailHash    String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  merchant Merchant             @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  checkout Checkout?            @relation(fields: [checkoutId], references: [id], onDelete: SetNull)
+  platform AiPlatform?          @relation(fields: [platformId], references: [id])
+  payments PaymentTransaction[]
+
+  @@unique([merchantId, shopifyOrderId])
+  @@index([merchantId, createdAt])
+  @@index([merchantId, name])
+  @@map("orders")
+}
+
+model PaymentTransaction {
+  id             String        @id @default(cuid())
+  merchantId     String
+  checkoutId     String?
+  orderId        String?
+  kind           PaymentKind
+  status         PaymentStatus @default(PENDING)
+  amount         Decimal       @db.Decimal(12, 2)
+  currency       String        @db.VarChar(3)
+  gateway        String? // as reported by Shopify; never card data
+  externalRef    String? // Shopify transaction id
+  idempotencyKey String        @unique
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  merchant Merchant  @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  checkout Checkout? @relation(fields: [checkoutId], references: [id], onDelete: SetNull)
+  order    Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([merchantId, status])
+  @@map("payment_transactions")
+}
+
+// ============================================================ logs and events
+
+model AgentAction {
+  id             String       @id @default(cuid())
+  merchantId     String?
+  conversationId String?
+  platformKey    String? // which surface called the tool
+  toolName       String
+  input          Json // redacted: no phone, address or tokens
+  output         Json? // summary only
+  status         ActionStatus
+  errorCode      String?
+  durationMs     Int?
+  createdAt      DateTime     @default(now())
+
+  merchant     Merchant?     @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([merchantId, createdAt])
+  @@index([toolName, createdAt])
+  @@map("agent_actions")
+}
+
+model WebhookEvent {
+  id          String        @id @default(cuid())
+  merchantId  String?
+  shopDomain  String
+  topic       String
+  webhookId   String        @unique // X-Shopify-Webhook-Id: process each delivery once
+  apiVersion  String?
+  payload     Json? // only for product/inventory topics; customer topics keep no payload
+  status      WebhookStatus @default(RECEIVED)
+  attempts    Int           @default(0)
+  error       String?
+  receivedAt  DateTime      @default(now())
+  processedAt DateTime?
+
+  merchant Merchant? @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([shopDomain, topic, receivedAt])
+  @@index([status])
+  @@map("webhook_events")
+}
+
+model AuditLog {
+  id         String    @id @default(cuid())
+  merchantId String?
+  actorType  ActorType
+  actorId    String?
+  action     String // e.g. settings.update, checkout.create, merchant.uninstall
+  targetType String?
+  targetId   String?
+  ip         String?
+  metadata   Json?
+  createdAt  DateTime  @default(now())
+
+  merchant Merchant? @relation(fields: [merchantId], references: [id], onDelete: SetNull)
+
+  @@index([merchantId, createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================ billing (Shopify Billing API)
+
+model SubscriptionPlan {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  priceAmount Decimal  @db.Decimal(12, 2)
+  currency    String   @db.VarChar(3)
+  interval    String // EVERY_30_DAYS | ANNUAL
+  trialDays   Int      @default(0)
+  features    Json
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  billingRecords BillingRecord[]
+
+  @@map("subscription_plans")
+}
+
+model BillingRecord {
+  id                    String        @id @default(cuid())
+  merchantId            String
+  planId                String?
+  shopifySubscriptionId String?       @unique
+  status                BillingStatus @default(PENDING)
+  amount                Decimal       @db.Decimal(12, 2)
+  currency              String        @db.VarChar(3)
+  test                  Boolean       @default(false)
+  periodStart           DateTime?
+  periodEnd             DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  merchant Merchant          @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  plan     SubscriptionPlan? @relation(fields: [planId], references: [id])
+
+  @@index([merchantId, status])
+  @@map("billing_records")
+}

@@ -1,0 +1,6 @@
+# Theme app extension: the store chat button (app embed "AI shopping chat").
+# The merchant switches it on in Online Store → Themes → Customize → App embeds.
+# The CLI adds a uid here on the first `shopify app dev` or `shopify app deploy`.
+name = "chat-widget"
+type = "theme"
+uid = "288ab506-3769-fe13-0858-10bbb247f01cb0ff7c2a"
