@@ -6,7 +6,7 @@ import { formatMoney, sameMoney, toAmount } from "../catalog/money";
 import { adminFor, loadMerchant } from "../merchants/access.server";
 import { log } from "../observability/log.server";
 import { calculateDraft, completeDraft, createDraft, deleteDraft, draftBasics, draftStatus, type DraftLine } from "../payments/draft-orders.server";
-import { codAvailableFor, codeHash, codeMatches, deliverCode, newCode, OTP_MAX_ATTEMPTS, OTP_MAX_SENDS, OTP_TTL_MS, SmsNotConfigured } from "../payments/otp.server";
+import { codAvailableFor, codeHash, codeMatches, codOtpPrompt, deliverCode, newCode, OTP_MAX_ATTEMPTS, OTP_MAX_SENDS, OTP_TTL_MS, SmsNotConfigured } from "../payments/otp.server";
 import { decrypt, encrypt, hashIdentifier } from "../security/crypto.server";
 import { randomId } from "../security/identity";
 import { toGid } from "../shopify/gid";
@@ -26,6 +26,9 @@ const COD_TTL_MS = 30 * 60 * 1000;
 const LINK_TTL_MS = 7 * 24 * 3600 * 1000;
 const ONLINE_TTL_MS = 24 * 3600 * 1000;
 const PHONE_WINDOW_MS = 15 * 60 * 1000;
+/** Encryption context of a development store's test code (see otpTestCodeEnc and testCodesFor). */
+export const testCodeAad = (checkoutId: string) => `${checkoutId}:test-otp`;
+
 const PHONE_MAX = 5; // COD checkouts per phone per 15 minutes
 const STORE_WINDOW_MS = 60 * 60 * 1000;
 const STORE_MAX = 60; // COD checkouts per store per hour
@@ -43,7 +46,7 @@ export type CheckoutView = {
   breakdown?: { subtotal_text: string; shipping_text: string; tax_text: string | null; taxes_included: boolean };
   checkout_url?: string | null;
   payment_url?: string | null;
-  otp?: { required: boolean; sent_to: string | null; test_code?: string | null; expires_in_minutes: number };
+  otp?: { required: boolean; sent_to: string | null; expires_in_minutes: number }; // never the code itself
   order?: { name: string; financial_status: string | null } | null;
   next_step: string;
 };
@@ -350,24 +353,14 @@ async function createCod(
       buyerDataEnc: await encrypt(JSON.stringify(address), id),
       buyerPhoneHash: phoneHash,
       otpHash: codeHash(id, code),
+      otpTestCodeEnc: delivery.mode === "test" ? await encrypt(code, testCodeAad(id)) : null,
       otpExpiresAt: new Date(Date.now() + OTP_TTL_MS),
       otpSends: 1,
       expiresAt: new Date(Date.now() + COD_TTL_MS),
     },
   });
   await audit(cart.merchantId, "checkout.create", id, { mode: "COD_DRAFT_ORDER", platform: input.ctx.platformKey, otp: delivery.mode });
-  return viewOf(checkout, {
-    otp: {
-      required: true,
-      sent_to: address.phoneMasked,
-      test_code: delivery.mode === "test" ? delivery.code : null,
-      expires_in_minutes: OTP_TTL_MS / 60000,
-    },
-    next_step:
-      delivery.mode === "test"
-        ? `TEST STORE: no SMS is sent. The buyer's test code is ${delivery.code}. Ask them to type it, then call confirm_checkout.`
-        : "Ask the buyer for the 6-digit code sent to their phone, then call confirm_checkout with it.",
-  });
+  return viewOf(checkout, codOtpPrompt(delivery, address.phoneMasked));
 }
 
 function draftAddress(a: IndianAddress) {
@@ -423,9 +416,8 @@ export async function confirmCheckout(opts: { checkoutId: string; otp?: string; 
     }).catch(() => {
       throw new CommerceError("UNAVAILABLE", "We could not send the code. Please try again.");
     });
-    return viewOf(c, {
-      otp: { required: true, sent_to: address.phoneMasked, test_code: delivery.mode === "test" ? delivery.code : null, expires_in_minutes: OTP_TTL_MS / 60000 },
-    });
+    await db.checkout.update({ where: { id: c.id }, data: { otpTestCodeEnc: delivery.mode === "test" ? await encrypt(code, testCodeAad(c.id)) : null } });
+    return viewOf(c, codOtpPrompt(delivery, address.phoneMasked));
   }
 
   const code = String(opts.otp ?? "").replace(/\D/g, "");
@@ -435,7 +427,7 @@ export async function confirmCheckout(opts: { checkoutId: string; otp?: string; 
   if (!codeMatches(c.id, code, c.otpHash)) {
     const after = await db.checkout.update({ where: { id: c.id }, data: { otpAttempts: { increment: 1 } } });
     if (after.otpAttempts >= OTP_MAX_ATTEMPTS) {
-      await db.checkout.updateMany({ where: { id: c.id, status: "AWAITING_CONFIRMATION" }, data: { status: "CANCELLED", otpHash: null, buyerDataEnc: null } });
+      await db.checkout.updateMany({ where: { id: c.id, status: "AWAITING_CONFIRMATION" }, data: { status: "CANCELLED", otpHash: null, otpTestCodeEnc: null, buyerDataEnc: null } });
       throw new CommerceError("OTP_LIMIT", "Too many wrong codes. The order request was cancelled.");
     }
     throw new CommerceError("OTP_WRONG", "That code is not right. Please check the SMS and try again.");
@@ -444,7 +436,7 @@ export async function confirmCheckout(opts: { checkoutId: string; otp?: string; 
   // Only one request may place the order: the one that clears the code hash.
   const lock = await db.checkout.updateMany({
     where: { id: c.id, status: "AWAITING_CONFIRMATION", otpHash: c.otpHash },
-    data: { otpHash: null, buyerConfirmedAt: new Date() },
+    data: { otpHash: null, otpTestCodeEnc: null, buyerConfirmedAt: new Date() },
   });
   if (!lock.count) throw new CommerceError("EXPIRED", "This order is already being placed. Please wait a moment.");
   return placeCod(c);
@@ -495,14 +487,14 @@ async function placeCod(c: Checkout): Promise<CheckoutView> {
     });
     const done = await db.checkout.update({
       where: { id: c.id },
-      data: { status: "COMPLETED", buyerDataEnc: null, shopifyDraftOrderId: BigInt(draft.id.split("/").pop()!) },
+      data: { status: "COMPLETED", buyerDataEnc: null, otpTestCodeEnc: null, shopifyDraftOrderId: BigInt(draft.id.split("/").pop()!) },
     });
     await db.cart.update({ where: { id: cart.id }, data: { status: "CONVERTED" } });
     await audit(c.merchantId, "checkout.complete", c.id, { mode: "COD_DRAFT_ORDER", order: order.name });
     return viewOf(done);
   } catch (err) {
     if (draftId) await deleteDraft(admin, draftId).catch((e) => log.warn("COD draft cleanup failed", { error: String(e) }));
-    await db.checkout.update({ where: { id: c.id }, data: { status: "FAILED", buyerDataEnc: null } });
+    await db.checkout.update({ where: { id: c.id }, data: { status: "FAILED", buyerDataEnc: null, otpTestCodeEnc: null } });
     throw err;
   }
 }
@@ -545,7 +537,7 @@ export async function cancelCheckout(checkoutId: string, merchantId?: string): P
   }
   const updated = await db.checkout.update({
     where: { id: c.id },
-    data: { status: "CANCELLED", otpHash: null, buyerDataEnc: null },
+    data: { status: "CANCELLED", otpHash: null, otpTestCodeEnc: null, buyerDataEnc: null },
   });
   if (c.cartId) await db.cart.updateMany({ where: { id: c.cartId, status: "CHECKOUT_CREATED" }, data: { status: "OPEN" } });
   await audit(c.merchantId, "checkout.cancel", c.id, {});
@@ -557,16 +549,42 @@ export async function cancelCheckout(checkoutId: string, merchantId?: string): P
   });
 }
 
+/**
+ * Development store in "test" mode: the codes waiting for a buyer, for the app admin only (behind the Shopify admin
+ * login). Never call this from an AI, store chat or API surface: the code is what proves the buyer agreed.
+ */
+export async function testCodesFor(merchantId: string) {
+  const rows = await forMerchant(merchantId).checkout.findMany({
+    where: { status: "AWAITING_CONFIRMATION", otpTestCodeEnc: { not: null }, otpExpiresAt: { gt: new Date() } },
+    orderBy: { createdAt: "desc" },
+    take: 10,
+    select: { id: true, otpTestCodeEnc: true, buyerDataEnc: true, total: true, currency: true, platformKey: true, otpExpiresAt: true },
+  });
+  return Promise.all(
+    rows.map(async (r) => {
+      const buyer = r.buyerDataEnc ? (JSON.parse(await decrypt(r.buyerDataEnc, r.id)) as IndianAddress) : null;
+      return {
+        id: r.id,
+        code: await decrypt(r.otpTestCodeEnc!, testCodeAad(r.id)),
+        phone: buyer?.phoneMasked ?? "",
+        total: r.total != null ? formatMoney(r.total, r.currency) : "-",
+        platformKey: r.platformKey,
+        expiresAt: r.otpExpiresAt!.toISOString(),
+      };
+    }),
+  );
+}
+
 /** Maintenance job: close COD requests nobody confirmed and remove their buyer data. */
 export async function expireCheckouts() {
   const now = new Date();
   const r = await systemDb.checkout.updateMany({
     where: { status: { in: ["AWAITING_CONFIRMATION", "CREATED"] }, expiresAt: { lt: now } },
-    data: { status: "EXPIRED", otpHash: null, buyerDataEnc: null },
+    data: { status: "EXPIRED", otpHash: null, otpTestCodeEnc: null, buyerDataEnc: null },
   });
   const r2 = await systemDb.checkout.updateMany({
-    where: { status: { in: ["CANCELLED", "EXPIRED", "FAILED", "COMPLETED"] }, buyerDataEnc: { not: null } },
-    data: { buyerDataEnc: null, otpHash: null },
+    where: { status: { in: ["CANCELLED", "EXPIRED", "FAILED", "COMPLETED"] }, OR: [{ buyerDataEnc: { not: null } }, { otpTestCodeEnc: { not: null } }] },
+    data: { buyerDataEnc: null, otpHash: null, otpTestCodeEnc: null },
   });
   return { expired: r.count, scrubbed: r2.count };
 }

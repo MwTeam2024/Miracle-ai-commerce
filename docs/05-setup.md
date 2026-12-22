@@ -77,7 +77,8 @@ Edit `.env`:
 - Leave `REDIS_URL` empty for now (step 8).
 - `LLM_PROVIDER=ollama` (default, local model `miracle-e2b`). `none` = rule-based replies only.
   `openai` needs `OPENAI_API_KEY` and sends buyer messages to OpenAI: only with Karam's approval.
-- `SMS_PROVIDER=none` until an SMS account exists. COD then works only in the store's "test" mode on development stores.
+- `SMS_PROVIDER=none` until an SMS account exists. COD then works only in the store's "test" mode on development stores: the code is shown in the app admin
+  (Carts and orders), never to the AI, and you type it in the chat yourself.
 
 `shopify app dev` sets `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_APP_URL` and `SCOPES` itself.
 
@@ -220,7 +221,8 @@ development store behind a password.
 - [ ] Install → products appear on the Products page; edit a product in Shopify → the change shows within a minute.
 - [ ] Chat on the storefront: "mujhe 2000 ke andar kala joota chahiye" → products; add to cart; checkout link opens
       Shopify checkout; a test order shows on the Carts and orders page.
-- [ ] COD (test mode): checkout with an Indian address → code in chat → order placed as a Shopify order.
+- [ ] COD (test mode): checkout with an Indian address → code in the app admin (Carts and orders), not in the chat → type it
+  in the chat → order placed as a Shopify order.
 - [ ] MCP: `POST <app url>/mcp/store/<shop>.myshopify.com` with `tools/list` and `search_products` (docs/04-api.md).
 - [ ] Settings → AI shopping off → chat and MCP refuse; on again → they work.
 - [ ] Uninstall → chat and MCP stop at once. Reinstall within 48 hours → the store's data is still there. Shopify sends

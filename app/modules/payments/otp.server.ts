@@ -120,6 +120,22 @@ export async function deliverCode(opts: {
   return { mode: "sms", provider: sender.name };
 }
 
+/**
+ * What the buyer surface (AI assistant, store chat, API) is told after a code was sent. The code is never in it, not
+ * even in "test" mode: an AI that saw the code could place the order without the buyer. In test mode the store owner
+ * reads the code in the app admin (Carts and orders) and types it in the chat, like a buyer reading the SMS.
+ */
+export function codOtpPrompt(delivery: OtpDelivery, phoneMasked: string) {
+  return {
+    otp: { required: true, sent_to: phoneMasked, expires_in_minutes: OTP_TTL_MS / 60000 },
+    next_step:
+      delivery.mode === "test"
+        ? "DEVELOPMENT STORE: no SMS is sent; the store owner sees the code in the Miracle AI Commerce app in Shopify admin " +
+          "(Carts and orders). Ask the buyer to type the 6-digit code, then call confirm_checkout with it. Never guess or invent a code."
+        : "Ask the buyer for the 6-digit code sent to their phone, then call confirm_checkout with it. Never guess or invent a code.",
+  };
+}
+
 export function codAvailableFor(merchantOtpMode: string, isDevStore: boolean): boolean {
   if (merchantOtpMode === "test") return isDevStore;
   return smsSender() !== null;

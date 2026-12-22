@@ -3,6 +3,7 @@ import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { Badge, fmtDate, label, Stat } from "../components/ui";
 import { formatMoney } from "../modules/catalog/money";
+import { testCodesFor } from "../modules/commerce/checkout.server";
 import { requireMerchant } from "../modules/dashboard/merchant.server";
 
 // Carts, checkouts, orders and payments that came through our AI surfaces (Shopify admin has the full orders).
@@ -49,9 +50,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       : [],
   ]);
 
+  // Development store without SMS: the buyer's code is shown here (behind the Shopify admin login), never to the AI.
+  const testMode = merchant.isDevStore && merchant.settings?.codOtpMode === "test";
+  const testCodes = testMode ? await testCodesFor(merchant.id) : [];
+
   return {
     ready: true as const,
     view,
+    testMode,
+    testCodes: testCodes.map((t) => ({ ...t, surface: SURFACE[t.platformKey ?? ""] ?? "-" })),
     stats: { openCarts, awaiting, handedOff, completed },
     orders: orders.map((o) => ({
       id: o.id,
@@ -109,6 +116,41 @@ export default function Commerce() {
   }
   return (
     <s-page heading="Carts and orders">
+      {data.testMode && (
+        <s-section heading="Test confirmation codes">
+          <s-paragraph>
+            Development store: no SMS is sent. When a buyer asks for Cash on Delivery, their 6-digit code appears here
+            instead (reload the page). Type it in the chat yourself, as the buyer would from the SMS. AI assistants never
+            receive the code, so they cannot place an order on their own.
+          </s-paragraph>
+          {data.testCodes.length === 0 ? (
+            <s-paragraph>No code is waiting right now.</s-paragraph>
+          ) : (
+            <s-table>
+              <s-table-header-row>
+                <s-table-header>Code</s-table-header>
+                <s-table-header>Buyer mobile</s-table-header>
+                <s-table-header>Came from</s-table-header>
+                <s-table-header>Valid until</s-table-header>
+                <s-table-header format="numeric">Total</s-table-header>
+              </s-table-header-row>
+              <s-table-body>
+                {data.testCodes.map((t) => (
+                  <s-table-row key={t.id}>
+                    <s-table-cell>
+                      <s-heading>{t.code}</s-heading>
+                    </s-table-cell>
+                    <s-table-cell>{t.phone}</s-table-cell>
+                    <s-table-cell>{t.surface}</s-table-cell>
+                    <s-table-cell>{fmtDate(t.expiresAt)}</s-table-cell>
+                    <s-table-cell>{t.total}</s-table-cell>
+                  </s-table-row>
+                ))}
+              </s-table-body>
+            </s-table>
+          )}
+        </s-section>
+      )}
       <s-section>
         <s-stack direction="inline" gap="large">
           <Stat label="Open carts" value={data.stats.openCarts} />

@@ -232,7 +232,7 @@ export default function Settings() {
             />
             <s-select name="codOtpMode" label="Confirmation code" value={s.codOtpMode} {...(err("codOtpMode") ? { error: err("codOtpMode") } : {})}>
               <s-option value="sms">SMS to the buyer’s mobile</s-option>
-              {data.isDevStore && <s-option value="test">Test: show the code in the chat (development stores only)</s-option>}
+              {data.isDevStore && <s-option value="test">Test: show the code in this app’s admin, never to the AI (development stores only)</s-option>}
             </s-select>
             <s-text-field
               name="codMaxAmount"

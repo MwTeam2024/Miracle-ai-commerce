@@ -183,7 +183,7 @@ async function upsertOrderAndPayment(
     });
   }
   if (checkout && checkout.status !== "COMPLETED") {
-    await db.checkout.update({ where: { id: checkout.id }, data: { status: "COMPLETED", buyerDataEnc: null, otpHash: null } });
+    await db.checkout.update({ where: { id: checkout.id }, data: { status: "COMPLETED", buyerDataEnc: null, otpHash: null, otpTestCodeEnc: null } });
     if (checkout.cartId) await db.cart.updateMany({ where: { id: checkout.cartId }, data: { status: "CONVERTED" } });
   }
   return order.id;

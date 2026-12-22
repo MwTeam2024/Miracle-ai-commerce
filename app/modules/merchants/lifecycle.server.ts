@@ -117,7 +117,7 @@ export async function customersRedact(merchantId: string, payload: CustomerPaylo
   if (found.checkouts.length) {
     await db.checkout.updateMany({
       where: { id: { in: found.checkouts.map((c) => c.id) } },
-      data: { buyerDataEnc: null, buyerPhoneHash: null, otpHash: null, otpExpiresAt: null },
+      data: { buyerDataEnc: null, buyerPhoneHash: null, otpHash: null, otpTestCodeEnc: null, otpExpiresAt: null },
     });
   }
   if (found.conversations.length) {

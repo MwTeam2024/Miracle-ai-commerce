@@ -599,6 +599,7 @@ model Checkout {
   buyerDataEnc        String? // COD name/address/phone, encrypted, deleted once the order exists
   buyerPhoneHash      String? // for COD limits per phone
   otpHash             String?
+  otpTestCodeEnc      String? // development store in "test" mode only: the code, encrypted, shown in the app admin, never to AI surfaces
   otpExpiresAt        DateTime?
   otpAttempts         Int                 @default(0)
   otpSends            Int                 @default(0)
