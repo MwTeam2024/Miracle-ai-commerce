@@ -11,14 +11,13 @@ embedded = true
 
 [build]
 automatically_update_urls_on_dev = true
-include_config_on_deploy = true
 
 [access_scopes]
 # Admin API: read products/inventory (catalogue sync), draft orders + payment terms (Cash on Delivery and
-# payment links), orders (attribution of AI orders; needs protected customer data access), legal policies
+# payment links), orders (attribution of AI orders; write: tags/cancel for COD confirmation; needs protected customer data access), legal policies
 # (get_store_policies), themes (is the chat app embed on?).
 # Storefront API (unauthenticated_*): carts, checkout URLs, product listings and stock.
-scopes = "read_products,read_inventory,write_draft_orders,write_payment_terms,read_orders,read_legal_policies,read_themes,write_app_proxy,unauthenticated_read_product_listings,unauthenticated_read_product_inventory,unauthenticated_read_checkouts,unauthenticated_write_checkouts"
+scopes = "read_products,read_inventory,write_draft_orders,write_payment_terms,read_orders,write_orders,read_legal_policies,read_themes,write_app_proxy,unauthenticated_read_product_listings,unauthenticated_read_product_inventory,unauthenticated_read_checkouts,unauthenticated_write_checkouts"
 
 [auth]
 redirect_urls = ["https://example.com/auth/callback"]

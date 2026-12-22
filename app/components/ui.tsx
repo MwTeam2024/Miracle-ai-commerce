@@ -26,6 +26,8 @@ const STATUS_TONE: Record<string, Tone> = {
   EXPIRED: "neutral",
   CREATED: "info",
   AWAITING_CONFIRMATION: "warning",
+  CONFIRMED: "success",
+  NO_PHONE: "caution",
   HANDED_OFF: "info",
   COMPLETED: "success",
   CANCELLED: "neutral",

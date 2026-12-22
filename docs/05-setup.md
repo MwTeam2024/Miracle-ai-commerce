@@ -223,6 +223,9 @@ development store behind a password.
       Shopify checkout; a test order shows on the Carts and orders page.
 - [ ] COD (test mode): checkout with an Indian address → code in the app admin (Carts and orders), not in the chat → type it
   in the chat → order placed as a Shopify order.
+- [ ] COD confirmation from the store's own checkout (Settings → Confirm COD orders from your checkout; needs
+  `write_orders`): place a Cash on Delivery order on the storefront checkout → Carts and orders shows it within a minute
+  (or the 15-minute sweep) with a test link → open it → Confirm → the Shopify order gets the tag "COD: confirmed".
 - [ ] MCP: `POST <app url>/mcp/store/<shop>.myshopify.com` with `tools/list` and `search_products` (docs/04-api.md).
 - [ ] Settings → AI shopping off → chat and MCP refuse; on again → they work.
 - [ ] Uninstall → chat and MCP stop at once. Reinstall within 48 hours → the store's data is still there. Shopify sends

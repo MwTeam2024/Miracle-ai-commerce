@@ -124,7 +124,8 @@ a{color:#1a5fd0}.btn{display:inline-block;margin-top:14px;padding:11px 18px;bord
 font:inherit;font-weight:600;text-decoration:none;cursor:pointer}select{padding:8px;font:inherit}.error{color:#b42318;font-weight:600}
 .item{display:flex;gap:14px;align-items:center}.item img{width:80px;height:80px;object-fit:cover;border-radius:8px;background:#eee}`;
 
-function doc(title: string, body: string) {
+/** Full HTML page with the shared styles (also used by the COD confirmation page). */
+export function doc(title: string, body: string) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>${esc(title)}</title><style>${CSS}</style></head><body><main>${body}</main></body></html>`;
 }

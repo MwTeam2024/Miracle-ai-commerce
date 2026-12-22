@@ -21,6 +21,7 @@ export const TENANT_MODELS = new Set([
   "Cart",
   "CartItem",
   "Checkout",
+  "CodVerification",
   "Order",
   "PaymentTransaction",
   "AgentAction",

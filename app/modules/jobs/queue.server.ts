@@ -14,6 +14,7 @@ export type JobMap = {
   "connector-checks": { merchantId: string };
   "policies-sync": { merchantId: string };
   "order-refresh": { merchantId: string; shopifyOrderId: string };
+  "cod-verify": { merchantId: string; shopifyOrderId: string };
   "billing-sync": { merchantId: string };
   // Schedules: fan out per-merchant jobs / clean up
   nightly: Record<string, never>;

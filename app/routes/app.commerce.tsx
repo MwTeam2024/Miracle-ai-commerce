@@ -4,6 +4,7 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { Badge, fmtDate, label, Stat } from "../components/ui";
 import { formatMoney } from "../modules/catalog/money";
 import { testCodesFor } from "../modules/commerce/checkout.server";
+import { recentCodVerifications } from "../modules/commerce/cod-verify.server";
 import { requireMerchant } from "../modules/dashboard/merchant.server";
 
 // Carts, checkouts, orders and payments that came through our AI surfaces (Shopify admin has the full orders).
@@ -53,12 +54,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // Development store without SMS: the buyer's code is shown here (behind the Shopify admin login), never to the AI.
   const testMode = merchant.isDevStore && merchant.settings?.codOtpMode === "test";
   const testCodes = testMode ? await testCodesFor(merchant.id) : [];
+  const codVerifications = merchant.settings?.codVerifyEnabled ? await recentCodVerifications(merchant.id, testMode) : [];
 
   return {
     ready: true as const,
     view,
     testMode,
     testCodes: testCodes.map((t) => ({ ...t, surface: SURFACE[t.platformKey ?? ""] ?? "-" })),
+    codVerifyEnabled: Boolean(merchant.settings?.codVerifyEnabled),
+    codVerifications,
     stats: { openCarts, awaiting, handedOff, completed },
     orders: orders.map((o) => ({
       id: o.id,
@@ -144,6 +148,51 @@ export default function Commerce() {
                     <s-table-cell>{t.surface}</s-table-cell>
                     <s-table-cell>{fmtDate(t.expiresAt)}</s-table-cell>
                     <s-table-cell>{t.total}</s-table-cell>
+                  </s-table-row>
+                ))}
+              </s-table-body>
+            </s-table>
+          )}
+        </s-section>
+      )}
+      {data.codVerifyEnabled && (
+        <s-section heading="COD orders from your checkout">
+          <s-paragraph>
+            Buyers confirm Cash on Delivery orders by a link sent to their mobile.
+            {data.testMode ? " Development store: no SMS is sent, open the test link yourself (reload the page to see new orders)." : ""}
+          </s-paragraph>
+          {data.codVerifications.length === 0 ? (
+            <s-paragraph>No Cash on Delivery orders to confirm yet.</s-paragraph>
+          ) : (
+            <s-table>
+              <s-table-header-row>
+                <s-table-header>Order</s-table-header>
+                <s-table-header>Status</s-table-header>
+                <s-table-header>Buyer mobile</s-table-header>
+                <s-table-header>Valid until</s-table-header>
+                <s-table-header format="numeric">Total</s-table-header>
+              </s-table-header-row>
+              <s-table-body>
+                {data.codVerifications.map((v) => (
+                  <s-table-row key={v.id}>
+                    <s-table-cell>
+                      <s-link href={`shopify://admin/orders/${v.shopifyOrderId}`}>{v.orderName}</s-link>
+                    </s-table-cell>
+                    <s-table-cell>
+                      <Badge status={v.status} />
+                      {v.testLink ? (
+                        <>
+                          {" "}
+                          <s-link href={v.testLink} target="_blank">
+                            Open test link
+                          </s-link>
+                        </>
+                      ) : null}
+                      {v.error ? ` ${v.error}` : ""}
+                    </s-table-cell>
+                    <s-table-cell>{v.phone || "-"}</s-table-cell>
+                    <s-table-cell>{v.status === "PENDING" ? fmtDate(v.expiresAt) : "-"}</s-table-cell>
+                    <s-table-cell>{v.total}</s-table-cell>
                   </s-table-row>
                 ))}
               </s-table-body>

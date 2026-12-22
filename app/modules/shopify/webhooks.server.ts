@@ -2,7 +2,9 @@ import { Prisma } from "@prisma/client";
 import { forMerchant, systemDb } from "../../db.server";
 import { onSubscriptionUpdate } from "../billing/billing.server";
 import { finishFullSync, deleteProduct, refreshInventory, refreshProduct } from "../catalog/sync.server";
+import { isCodGateway } from "../commerce/cod-verify";
 import { reduceOrderPayload, refreshOrder, syncOrderFromWebhook, type ReducedOrder } from "../commerce/orders.server";
+import { enqueue } from "../jobs/queue.server";
 import { customersDataRequest, customersRedact, shopRedact, uninstallMerchant, updateScopes } from "../merchants/lifecycle.server";
 import type { AdminGraphql } from "./admin.server";
 import { toGid } from "./gid";
@@ -233,6 +235,10 @@ async function dispatch(
     case "ORDERS_CANCELLED": {
       const r = payload as ReducedOrder | null;
       if (!r?.id) return { status: "skipped", reason: "No order id in payload" };
+      // Cash on Delivery from the store's own checkout: ask the buyer to confirm (cod-verify.server.ts).
+      if (topic === "ORDERS_CREATE" && isCodGateway([r.gateway])) {
+        await enqueue("cod-verify", { merchantId, shopifyOrderId: String(r.id) }, { jobId: `cod-verify:${r.id}` });
+      }
       const out = await syncOrderFromWebhook(merchantId, r);
       return out.status === "processed" ? { status: "processed" } : { status: "skipped", reason: out.reason };
     }

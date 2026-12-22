@@ -9,6 +9,7 @@ import { fmtDate } from "../components/ui";
 import { recomputeExclusions } from "../modules/catalog/store.server";
 import { auditMerchantAction, requireMerchant } from "../modules/dashboard/merchant.server";
 import { merchantPolicies, syncPolicies, type StorePolicy } from "../modules/merchants/policies.server";
+import { codVerifyDeliveryReady } from "../modules/commerce/cod-verify.server";
 import { smsSender } from "../modules/payments/otp.server";
 
 // Settings: which AI surfaces are on, language and tone, payments (Cash on Delivery), policies, privacy.
@@ -28,6 +29,9 @@ const SettingsForm = z.object({
   codOtpMode: z.enum(["sms", "test"]),
   codMaxAmount: money,
   codDeliveryCharge: money,
+  codVerifyEnabled: z.boolean(),
+  codVerifyHours: z.coerce.number().int().min(1, "At least 1 hour").max(72, "At most 72 hours"),
+  codVerifyAutoCancel: z.boolean(),
   language: z.enum(["en", "hinglish"]),
   assistantName: z.string().trim().min(2, "At least 2 letters").max(40),
   assistantNotes: z.string().trim().max(1000, "At most 1000 characters"),
@@ -60,6 +64,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       codOtpMode: s.codOtpMode,
       codMaxAmount: s.codMaxAmount?.toString() ?? "",
       codDeliveryCharge: s.codDeliveryCharge?.toString() ?? "",
+      codVerifyEnabled: s.codVerifyEnabled,
+      codVerifyHours: s.codVerifyHours,
+      codVerifyAutoCancel: s.codVerifyAutoCancel,
       language: s.language,
       assistantName: s.assistantName,
       assistantNotes: s.assistantNotes ?? "",
@@ -98,6 +105,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     codOtpMode: String(form.get("codOtpMode") ?? "sms"),
     codMaxAmount: String(form.get("codMaxAmount") ?? ""),
     codDeliveryCharge: String(form.get("codDeliveryCharge") ?? ""),
+    codVerifyEnabled: form.has("codVerifyEnabled"),
+    codVerifyHours: String(form.get("codVerifyHours") ?? "24"),
+    codVerifyAutoCancel: form.has("codVerifyAutoCancel"),
     language: String(form.get("language") ?? "en"),
     assistantName: String(form.get("assistantName") ?? ""),
     assistantNotes: String(form.get("assistantNotes") ?? ""),
@@ -115,6 +125,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (v.codOtpMode === "test" && !merchant.isDevStore) errors.codOtpMode = "Test codes work only on development stores.";
   if (v.codEnabled && merchant.country !== "IN") errors.codEnabled = "Cash on Delivery through this app is for stores in India.";
   if (v.codEnabled && v.codOtpMode === "sms" && !smsSender()) errors.codEnabled = "No SMS provider is set up for this app yet, so buyers cannot get a code.";
+  if (v.codVerifyEnabled && !codVerifyDeliveryReady(merchant, v.codOtpMode)) {
+    errors.codVerifyEnabled = "No SMS provider that can send links is set up yet. On a development store choose the Test option above.";
+  }
   if (Object.keys(errors).length) return { ok: false, message: "Please fix the marked fields.", errors };
 
   const s = merchant.settings;
@@ -134,6 +147,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       codOtpMode: v.codOtpMode,
       codMaxAmount: v.codMaxAmount === null ? null : new Prisma.Decimal(v.codMaxAmount),
       codDeliveryCharge: v.codDeliveryCharge === null ? null : new Prisma.Decimal(v.codDeliveryCharge),
+      codVerifyEnabled: v.codVerifyEnabled,
+      codVerifyHours: v.codVerifyHours,
+      codVerifyAutoCancel: v.codVerifyAutoCancel,
       language: v.language,
       assistantName: v.assistantName,
       assistantNotes: v.assistantNotes || null,
@@ -247,6 +263,37 @@ export default function Settings() {
               details="Added as the shipping line. Empty: the store's own shipping rates."
               defaultValue={s.codDeliveryCharge}
               {...(err("codDeliveryCharge") ? { error: err("codDeliveryCharge") } : {})}
+            />
+          </s-stack>
+        </s-section>
+
+        <s-section heading="Confirm COD orders from your checkout">
+          <s-stack gap="base">
+            <s-paragraph color="subdued">
+              For Cash on Delivery orders placed on your own checkout, from any source (also buyers sent by ChatGPT or other AI
+              apps). The buyer gets a link by SMS and confirms or cancels the order. The order is tagged in Shopify (“COD:
+              awaiting confirmation”, “COD: confirmed”, “COD: cancelled by buyer”, “COD: not confirmed”). It uses the
+              Confirmation code setting above: on a development store with Test, the link is shown in Carts and orders.
+            </s-paragraph>
+            <s-checkbox
+              name="codVerifyEnabled"
+              label="Ask buyers to confirm Cash on Delivery orders"
+              defaultChecked={s.codVerifyEnabled}
+              {...(err("codVerifyEnabled") ? { error: err("codVerifyEnabled") } : {})}
+            />
+            <s-number-field
+              name="codVerifyHours"
+              label="Hours to confirm"
+              min={1}
+              max={72}
+              defaultValue={String(s.codVerifyHours)}
+              {...(err("codVerifyHours") ? { error: err("codVerifyHours") } : {})}
+            />
+            <s-checkbox
+              name="codVerifyAutoCancel"
+              label="Cancel the order when the buyer cancels it or does not confirm in time"
+              details="Off: the order is only tagged and you decide."
+              defaultChecked={s.codVerifyAutoCancel}
             />
           </s-stack>
         </s-section>

@@ -3,6 +3,7 @@ import { deleteExpiredConversations } from "../agent/conversations.server";
 import { syncSubscriptions } from "../billing/billing.server";
 import { runPagedSync, startFullSync } from "../catalog/sync.server";
 import { expireCheckouts } from "../commerce/checkout.server";
+import { maintainCodVerifications, startCodVerification } from "../commerce/cod-verify.server";
 import { refreshOrder } from "../commerce/orders.server";
 import { runConnectorChecks } from "../connectors/checks.server";
 import { adminFor, SkipJob } from "../merchants/access.server";
@@ -50,6 +51,10 @@ export async function runJob<K extends JobName>(name: K, data: JobMap[K]): Promi
       case "order-refresh": {
         const { merchantId, shopifyOrderId } = data as JobMap["order-refresh"];
         return await refreshOrder(merchantId, BigInt(shopifyOrderId), await adminFor(merchantId));
+      }
+      case "cod-verify": {
+        const { merchantId, shopifyOrderId } = data as JobMap["cod-verify"];
+        return await startCodVerification(merchantId, shopifyOrderId, await adminFor(merchantId));
       }
       case "billing-sync": {
         const { merchantId } = data as JobMap["billing-sync"];
@@ -101,6 +106,10 @@ export async function maintenance() {
   const now = Date.now();
   const before = (days: number) => new Date(now - days * DAY);
   const checkouts = await expireCheckouts();
+  const cod = await maintainCodVerifications().catch((err) => {
+    log.warn("COD confirmation maintenance failed", { error: String(err) });
+    return { codExpired: 0, codStarted: 0 };
+  });
   const conversations = await deleteExpiredConversations();
   const carts = await systemDb.cart.updateMany({
     where: { status: { in: ["OPEN", "CHECKOUT_CREATED"] }, expiresAt: { lt: new Date(now) } },
@@ -127,6 +136,7 @@ export async function maintenance() {
   }
   return {
     ...checkouts,
+    ...cod,
     conversations,
     carts: carts.count,
     sessions: sessions.count,

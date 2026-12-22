@@ -32,6 +32,8 @@ export interface SmsSender {
   name: string;
   /** phoneDigits = country code + number, digits only (919876543210). */
   send(phoneDigits: string, code: string, text: string): Promise<void>;
+  /** Free text, for example a link to confirm a COD order. Missing when the provider only sends OTP templates (MSG91). */
+  sendText?(phoneDigits: string, text: string): Promise<void>;
 }
 
 export class SmsNotConfigured extends Error {}
@@ -61,6 +63,9 @@ const twilio: SmsSender = {
       headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ To: `+${phoneDigits}`, From: e.TWILIO_FROM, Body: text }).toString(),
     });
+  },
+  async sendText(phoneDigits, text) {
+    await twilio.send(phoneDigits, "", text);
   },
 };
 

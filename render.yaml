@@ -15,7 +15,7 @@ services:
       - key: SHOPIFY_API_KEY
         value: bd81724103e541e1c76748e3a06dfbfd # client_id, public
       - key: SCOPES # same as the scopes line of shopify.app.miracle-ai-commerce.toml
-        value: read_products,read_inventory,write_draft_orders,write_payment_terms,read_orders,read_legal_policies,read_themes,write_app_proxy,unauthenticated_read_product_listings,unauthenticated_read_product_inventory,unauthenticated_read_checkouts,unauthenticated_write_checkouts
+        value: read_products,read_inventory,write_draft_orders,write_payment_terms,read_orders,write_orders,read_legal_policies,read_themes,write_app_proxy,unauthenticated_read_product_listings,unauthenticated_read_product_inventory,unauthenticated_read_checkouts,unauthenticated_write_checkouts
       - key: JOBS_INLINE
         value: "true"
       - key: LLM_PROVIDER # no Ollama on Render: rules only
