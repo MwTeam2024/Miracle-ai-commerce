@@ -108,7 +108,8 @@ export default function Platforms() {
       <s-section heading="AI shopping link (no plugin needed)">
         <s-text>
           Give this link to any AI assistant that reads web pages (ChatGPT, Gemini, Claude, Copilot, Perplexity) or put it on your
-          website. The assistant reads your products and prices from it and gives buyers Buy links that end on your own checkout.
+          website. The assistant reads your products and prices from it, asks the buyer for the delivery details in the chat and gives a
+          Buy link that opens your own checkout with those details filled in.
         </s-text>
         <s-box paddingBlockStart="base">
           <s-link href={data.aiLink} target="_blank">

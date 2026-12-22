@@ -44,9 +44,9 @@ export function agentProfileUrl(): string {
   return env().UCP_AGENT_PROFILE_URL || `${appUrl()}/ucp/agent-profile.json`;
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit = {}) {
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: ctrl.signal, redirect: "follow" });
   } finally {
@@ -54,24 +54,35 @@ async function fetchWithTimeout(url: string, init: RequestInit = {}) {
   }
 }
 
-export type UcpDiscovery = { served: boolean; status: number | null; version: string | null; mcpEndpoint: string | null; error?: string };
+export type UcpDiscovery = {
+  served: boolean;
+  status: number | null;
+  version: string | null;
+  mcpEndpoint: string | null;
+  /** Cart and checkout permalinks (https://<store>/buy), when the store lists dev.ucp.shopping.permalink. */
+  permalinkEndpoint: string | null;
+  error?: string;
+};
 
 /** GET https://<domain>/.well-known/ucp — the store's business profile. */
-export async function discoverUcp(domain: string): Promise<UcpDiscovery> {
+export async function discoverUcp(domain: string, timeoutMs = TIMEOUT_MS): Promise<UcpDiscovery> {
+  const none = { served: false, version: null, mcpEndpoint: null, permalinkEndpoint: null };
   try {
-    const res = await fetchWithTimeout(`https://${domain}/.well-known/ucp`, { headers: { Accept: "application/json" } });
-    if (!res.ok) return { served: false, status: res.status, version: null, mcpEndpoint: null };
+    const res = await fetchWithTimeout(`https://${domain}/.well-known/ucp`, { headers: { Accept: "application/json" } }, timeoutMs);
+    if (!res.ok) return { ...none, status: res.status };
     const body: any = await res.json().catch(() => null);
     const services: any[] = body?.ucp?.services?.["dev.ucp.shopping"] ?? [];
     const mcp = services.find((s) => s?.transport === "mcp");
+    const permalink = (body?.ucp?.capabilities?.["dev.ucp.shopping.permalink"] ?? [])[0]?.config?.endpoint;
     return {
       served: Boolean(body?.ucp),
       status: res.status,
       version: body?.ucp?.version ?? null,
       mcpEndpoint: mcp?.endpoint ?? `https://${domain}/api/ucp/mcp`,
+      permalinkEndpoint: typeof permalink === "string" ? permalink : null,
     };
   } catch (err: any) {
-    return { served: false, status: null, version: null, mcpEndpoint: null, error: err?.name === "AbortError" ? "timeout" : String(err?.message ?? err) };
+    return { ...none, status: null, error: err?.name === "AbortError" ? "timeout" : String(err?.message ?? err) };
   }
 }
 

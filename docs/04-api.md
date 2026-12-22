@@ -17,8 +17,9 @@ checked against the merchant's settings and logged in `agent_actions` without pe
 | `GET/POST https://{store}/apps/miracle-commerce/chat` | Our chat widget (theme app embed) | Shopify app proxy signature |
 | `GET APP/ai/{shop}` (`?page=N`) | Any AI assistant that reads a link (ChatGPT, Gemini, Claude...), no plugin: products, prices, a Buy link per variant | None (public, noindex). Same switches as MCP |
 | `GET APP/ai/{shop}/llms.txt` | Same page as plain text (Markdown) | Same |
-| `GET APP/ai/{shop}/buy?v={variant_id}` | The buyer, from a Buy link: item with live price and quantity. Creates nothing | None |
-| `POST APP/ai/{shop}/buy?v={variant_id}` | The buyer's button (`q` = 1 to 10): `create_cart` + `create_checkout` (online, channel LINK), then 303 to the store's checkout | None; 20 per IP per 10 minutes |
+| `GET APP/ai/{shop}/buy?v={variant_id}&q={1-10}#name=…&phone=…&address=…&city=…&state=…&pin=…&email=…` | The buyer, from a Buy link: checks the item (live stock), then forwards at once to the store's checkout with the details after `#` filled in (they stay in the browser). Creates nothing | None; 120 per IP per minute |
+| `GET APP/ai/{shop}/buy?v=…&q=…&pay=cod#name=…` | Cash on Delivery: our short page with the item and the details from `#` filled in (in the browser), editable. Creates nothing | None; 120 per IP per minute |
+| `POST APP/ai/{shop}/buy?v=…&q=…&pay=cod` | The buyer's buttons, form body `step`=`send` (details: `create_cart` + `create_checkout` cod, code by SMS), `confirm` (`checkout`, `code`: `confirm_checkout`, order placed) or `resend` | None; 30 per IP per 10 minutes, 5 code sends per IP per 10 minutes, plus the checkout tools' own limits |
 | `GET APP/api/v1/tools` | Our trusted backends (WhatsApp bot, partners) | `Authorization: Bearer <key>` |
 | `POST APP/api/v1/tools/{name}` | Same: run one tool | Bearer key |
 | `POST APP/api/v1/chat` | Same: one buyer message to our shopping agent | Bearer key |

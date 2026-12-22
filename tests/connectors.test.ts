@@ -119,7 +119,7 @@ describe("platform connectors", () => {
     apiKey: "abc123",
     ...over,
   });
-  const ucpServed = { served: true, status: 200, version: "2026-08-25", mcpEndpoint: "https://demo.myshopify.com/api/ucp/mcp" };
+  const ucpServed = { served: true, status: 200, version: "2026-08-25", mcpEndpoint: "https://demo.myshopify.com/api/ucp/mcp", permalinkEndpoint: "https://demo.myshopify.com/buy" };
   const status = async (key: string, over: Partial<CheckInput> = {}) => (await CONNECTORS[key].checkIntegrationStatus(input(over))).status;
 
   it("has one connector per platform, with the platform's capabilities", () => {
@@ -145,8 +145,8 @@ describe("platform connectors", () => {
 
   it("Shopify agentic: native when the store serves UCP, error when it cannot be reached", async () => {
     expect(await status("shopify_agentic", { ucp: ucpServed })).toBe("NATIVE_SHOPIFY");
-    expect(await status("shopify_agentic", { ucp: { served: false, status: null, version: null, mcpEndpoint: null, error: "timeout" } })).toBe("ERROR");
-    expect(await status("shopify_agentic", { ucp: { served: false, status: 404, version: null, mcpEndpoint: null } })).toBe("NEEDS_MERCHANT_ACTION");
+    expect(await status("shopify_agentic", { ucp: { served: false, status: null, version: null, mcpEndpoint: null, permalinkEndpoint: null, error: "timeout" } })).toBe("ERROR");
+    expect(await status("shopify_agentic", { ucp: { served: false, status: 404, version: null, mcpEndpoint: null, permalinkEndpoint: null } })).toBe("NEEDS_MERCHANT_ACTION");
   });
 
   it("ChatGPT and Claude: waiting for our directory review until approved", async () => {

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   aiPageHtml,
   aiPageText,
-  buyPageHtml,
   buyUrl,
   htmlResponse,
+  messagePageHtml,
   parsePage,
   parseQty,
   type AiPageInput,
@@ -20,7 +20,8 @@ const input = (over: Partial<AiPageInput> = {}): AiPageInput => ({
   page: 1,
   pages: 1,
   total: 2,
-  payment: { online: true, cod: false },
+  country: "IN",
+  cod: false,
   products: [
     {
       title: "Running Shoe",
@@ -54,8 +55,14 @@ describe("AI page (HTML)", () => {
 
   it("tells AI assistants to use only this list and the Buy links", () => {
     expect(html).toContain("answer the buyer only from this list");
-    expect(html).toContain("Nothing is ordered until the buyer confirms there");
+    expect(html).toContain("Nothing is ordered before that.");
     expect(html).toContain('<meta name="robots" content="noindex">');
+  });
+  it("tells AI assistants to collect the delivery details in the chat and add them after #", () => {
+    expect(html).toContain("PIN code");
+    expect(html).toContain("&lt;Buy link&gt;&amp;q=2#name=Asha%20Verma&amp;phone=9876543210");
+    expect(html).toContain("Cash on Delivery where the store offers it");
+    expect(html).toContain("give it to no one else");
   });
   it("lists every variant with its price, stock and an absolute Buy link", () => {
     expect(html).toContain(`href="${PAGE}/buy?v=cmvariant00001"`);
@@ -86,43 +93,31 @@ describe("AI page (HTML)", () => {
 });
 
 describe("AI page (text, llms.txt)", () => {
-  const text = aiPageText(input({ pages: 2, total: 150, payment: { online: true, cod: true } }));
+  const text = aiPageText(input({ pages: 2, total: 150 }));
   it("has the same products and Buy links as plain text", () => {
     expect(text).toContain("# Demo Store: products for AI shopping assistants");
     expect(text).toContain(`- US 8 / Grey: ₹129, only 3 left. Buy: ${PAGE}/buy?v=cmvariant00001`);
     expect(text).toContain("Brand: Strideform | Price: ₹129 – ₹149 | Product page: https://demo.myshopify.com/products/running-shoe");
-    expect(text).toContain("Cash on Delivery in the store chat");
+    expect(text).toContain("<Buy link>&q=2#name=Asha%20Verma&phone=9876543210&address=12%20MG%20Road");
   });
   it("links the other pages of the text version", () => {
     expect(text).toContain(`- Page 2: ${PAGE}/llms.txt?page=2`);
   });
-});
-
-describe("buy page", () => {
-  const base = {
-    storeName: "Demo Store",
-    currency: "INR",
-    productTitle: "Running Shoe",
-    variantTitle: "US 8 / Grey",
-    price: "129.00",
-    imageUrl: null,
-    method: "online" as const,
-    cod: false,
-    actionUrl: `${PAGE}/buy?v=cmvariant00001`,
-    backUrl: PAGE,
-  };
-  it("shows the item, the live price and a POST form (GET never orders)", () => {
-    const html = buyPageHtml({ ...base, qty: 2 });
-    expect(html).toContain("Running Shoe (US 8 / Grey)");
-    expect(html).toContain("₹129 each, ₹258 for 2");
-    expect(html).toContain(`<form method="post" action="${PAGE}/buy?v=cmvariant00001"`);
-    expect(html).toContain('<option value="2" selected>2</option>');
-    expect(html).toContain("Continue to Demo Store checkout");
+  it("offers Cash on Delivery with a code by SMS when the store has it", () => {
+    const cod = aiPageText(input({ cod: true }));
+    expect(cod).toContain("&pay=cod for Cash on Delivery");
+    expect(cod).toContain("<Buy link>&q=2&pay=cod#name=Asha%20Verma");
+    expect(cod).toContain("gets a 6-digit code by SMS");
+    expect(cod).toContain("No checkout page and no payment");
+    expect(cod).toContain("Never ask the buyer for the code in the chat");
+    expect(text).not.toContain("&pay=cod"); // not offered when the store has no Cash on Delivery
   });
-  it("shows errors and the Cash on Delivery note", () => {
-    const html = buyPageHtml({ ...base, qty: 1, cod: true, error: "Out of stock <now>" });
-    expect(html).toContain('<p class="error">Out of stock &lt;now&gt;</p>');
-    expect(html).toContain("Cash on Delivery: order through the chat");
+  it("uses a postal code and an international phone outside India", () => {
+    const other = aiPageText(input({ country: "US", currency: "USD" }));
+    expect(other).toContain("mobile number with country code");
+    expect(other).toContain("phone=%2B15551234567");
+    expect(other).toContain("zip=78701");
+    expect(other).not.toContain("PIN code");
   });
 });
 
@@ -147,5 +142,13 @@ describe("inputs and headers", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(res.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
     expect(htmlResponse("x", { cacheSeconds: 120 }).headers.get("Cache-Control")).toBe("public, max-age=120");
+  });
+  it("adds an action button to message pages", () => {
+    const html = messagePageHtml("Please start again", "Expired.", PAGE, { href: `${PAGE}/buy?v=x&q=1&pay=cod`, label: "Start again" });
+    expect(html).toContain(`<a class="btn" href="${PAGE}/buy?v=x&amp;q=1&amp;pay=cod">Start again</a>`);
+  });
+  it("allows no script unless the page carries the nonce", () => {
+    expect(htmlResponse("x").headers.get("Content-Security-Policy")).not.toContain("script-src");
+    expect(htmlResponse("x", { scriptNonce: "abc123" }).headers.get("Content-Security-Policy")).toContain("script-src 'nonce-abc123';");
   });
 });

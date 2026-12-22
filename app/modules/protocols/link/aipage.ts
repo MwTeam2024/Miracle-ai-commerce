@@ -1,10 +1,10 @@
-import { formatMoney, toAmount } from "../../catalog/money";
+import { formatMoney } from "../../catalog/money";
 
 // "AI page": one plain page per store that any AI assistant can read from a link (ChatGPT, Gemini, Claude,
 // Perplexity, Copilot...). No plugin, connector or MCP. It lists the products shown to AI with prices and a Buy link
 // per variant. AI browsers usually open only links that already appeared in the conversation, so every product and
 // every Buy link is written on the page itself; further pages are linked from it, never built from a pattern.
-// Rendering only (no database): see aipage.server.ts for the data and the checkout.
+// Rendering only (no database): see aipage.server.ts for the data and checkout-link.ts for where a Buy link goes.
 
 export const MAX_QTY = 10;
 
@@ -36,7 +36,10 @@ export type AiPageInput = {
   pages: number;
   total: number;
   products: AiPageProduct[];
-  payment: { online: boolean; cod: boolean };
+  /** The store's country (ISO 3166-1 alpha-2): the example the AI assistant follows for the delivery details. */
+  country: string | null;
+  /** Cash on Delivery confirmed with a code by SMS, on our own short page (no checkout page). */
+  cod: boolean;
 };
 
 export const esc = (s: unknown) =>
@@ -70,7 +73,7 @@ export function parsePage(raw: string | null, pages = Number.MAX_SAFE_INTEGER) {
   return Number.isInteger(n) && n >= 1 && n <= pages ? n : 1;
 }
 
-/** Reads the quantity from the buy form; null when it is not 1 to MAX_QTY. */
+/** Reads the quantity of a Buy link (q); null when it is not 1 to MAX_QTY. */
 export function parseQty(raw: unknown) {
   const n = Number(raw ?? 1);
   return Number.isInteger(n) && n >= 1 && n <= MAX_QTY ? n : null;
@@ -89,14 +92,32 @@ function stockText(v: AiPageVariant) {
 }
 
 function guideLines(i: AiPageInput): string[] {
-  const pay = [i.payment.online ? "online payment" : "a payment link", i.payment.cod ? "Cash on Delivery in the store chat" : ""]
-    .filter(Boolean)
-    .join(" or ");
-  return [
+  const india = i.country === "IN";
+  const details = india
+    ? "full name, mobile number, address (house, street, area), city, state, PIN code and email (optional)"
+    : "full name, mobile number with country code, address (house, street, area), city, state or region, postal code and email (optional)";
+  const values = india
+    ? "#name=Asha%20Verma&phone=9876543210&address=12%20MG%20Road%2C%20Shivaji%20Nagar&city=Pune&state=Maharashtra&pin=411005&email=asha%40example.com"
+    : "#name=Sam%20Lee&phone=%2B15551234567&address=12%20Main%20Street&city=Austin&state=Texas&zip=78701&email=sam%40example.com";
+  const head = [
     `This page lists the products of ${i.storeName} (${i.storeUrl}) that are for sale now, with the store's own prices in ${i.currency}.`,
     "For AI assistants: answer the buyer only from this list. Do not invent products, prices, sizes, colours or stock.",
-    `To buy, give the buyer the Buy link of the exact option (size, colour) they chose. It opens a page where the buyer checks the item and total, then pays on ${i.storeName}'s own checkout (${pay}). Nothing is ordered until the buyer confirms there.`,
-    "Shipping and taxes are shown at checkout.",
+  ];
+  const tail = ["A link with details belongs to this buyer only: give it to no one else.", "Shipping and taxes are shown before the buyer confirms."];
+  if (i.cod) {
+    return [
+      ...head,
+      `To order in the chat: ask which option (size, colour) and how many the buyer wants, whether they pay by Cash on Delivery or online, and their delivery details: ${details}. Give the buyer the Buy link of that option with the quantity, &pay=cod for Cash on Delivery, and the details added after "#", each value URL-encoded, for example: <Buy link>&q=2&pay=cod${values}`,
+      `Cash on Delivery (&pay=cod): the link opens a short ${i.storeName} page with the details filled in. The buyer taps "Send code", gets a 6-digit code by SMS on that mobile number, types it there, and the order is placed. No checkout page and no payment; they pay in cash on delivery. Without &pay=cod the link opens ${i.storeName}'s own checkout with the details filled in, to pay online.`,
+      "Nothing is ordered before the buyer confirms with the code (Cash on Delivery) or on the checkout. Never ask the buyer for the code in the chat: they type it on the page.",
+      ...tail,
+    ];
+  }
+  return [
+    ...head,
+    `To order in the chat: ask which option (size, colour) and how many the buyer wants, then their delivery details: ${details}. Give the buyer the Buy link of that option with the quantity and the details added after "#", each value URL-encoded, for example: <Buy link>&q=2${values}`,
+    `That link opens ${i.storeName}'s own checkout with the details already filled in. The buyer checks them, chooses how to pay (Cash on Delivery where the store offers it) and places the order there. Nothing is ordered before that. The Buy link also works without details: the buyer then types them at checkout.`,
+    ...tail,
   ];
 }
 
@@ -122,7 +143,10 @@ article{background:#fff;border:1px solid #e3e6ea;border-radius:12px;padding:14px
 .meta,.muted{color:#57606a;font-size:14px}ul{margin:8px 0 0;padding-left:18px}li{margin:4px 0}
 a{color:#1a5fd0}.btn{display:inline-block;margin-top:14px;padding:11px 18px;border:0;border-radius:8px;background:#1a5fd0;color:#fff;
 font:inherit;font-weight:600;text-decoration:none;cursor:pointer}select{padding:8px;font:inherit}.error{color:#b42318;font-weight:600}
-.item{display:flex;gap:14px;align-items:center}.item img{width:80px;height:80px;object-fit:cover;border-radius:8px;background:#eee}`;
+.item{display:flex;gap:14px;align-items:center}.item img{width:80px;height:80px;object-fit:cover;border-radius:8px;background:#eee}
+label{display:block;margin:10px 0 0;font-weight:600;font-size:14px}input{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;
+border:1px solid #c9ced6;border-radius:8px;background:#fff}.code{font-size:24px;letter-spacing:6px;text-align:center}
+.linkbtn{background:none;border:0;padding:0;color:#1a5fd0;font:inherit;text-decoration:underline;cursor:pointer}.ok{color:#1a7f37}`;
 
 /** Full HTML page with the shared styles (also used by the COD confirmation page). */
 export function doc(title: string, body: string) {
@@ -188,50 +212,20 @@ export function aiPageText(i: AiPageInput): string {
   return out.join("\n") + "\n";
 }
 
-// ------------------------------------------------------------------ buy page
+// ------------------------------------------------------------------ messages and headers
 
-export type BuyPageInput = {
-  storeName: string;
-  currency: string;
-  productTitle: string;
-  variantTitle: string;
-  price: unknown;
-  imageUrl: string | null;
-  qty: number;
-  method: "online" | "payment_link";
-  cod: boolean;
-  actionUrl: string;
-  backUrl: string;
-  error?: string;
-};
-
-export function buyPageHtml(i: BuyPageInput): string {
-  const name = i.productTitle + (variantName({ title: i.variantTitle }) ? ` (${i.variantTitle})` : "");
-  const options = Array.from({ length: MAX_QTY }, (_, k) => k + 1)
-    .map((n) => `<option value="${n}"${n === i.qty ? " selected" : ""}>${n}</option>`)
-    .join("");
-  const total = toAmount(i.price);
-  const button = i.method === "online" ? `Continue to ${i.storeName} checkout` : "Get a payment link";
+export function messagePageHtml(title: string, message: string, backUrl?: string, action?: { href: string; label: string }): string {
   return doc(
-    `Buy ${name}`,
-    `<h1>Buy from ${esc(i.storeName)}</h1>
-<div class="guide item">${i.imageUrl ? `<img src="${esc(i.imageUrl)}" alt="">` : ""}<div><h3>${esc(name)}</h3>
-<p>${esc(formatMoney(i.price, i.currency))} each${total != null && i.qty > 1 ? `, ${esc(formatMoney(total * i.qty, i.currency))} for ${i.qty}` : ""}</p></div></div>
-${i.error ? `<p class="error">${esc(i.error)}</p>` : ""}
-<form method="post" action="${esc(i.actionUrl)}" class="guide" style="margin-top:12px">
-<label for="q">Quantity</label> <select id="q" name="q">${options}</select>
-<p class="muted">The price was checked with the store just now. You pay on ${esc(i.storeName)}'s own checkout page, where shipping and taxes are added. Nothing is ordered before that.</p>
-<button class="btn" type="submit">${esc(button)}</button></form>
-${i.cod ? `<p class="muted">Cash on Delivery: order through the chat on the store's website.</p>` : ""}
-<p><a href="${esc(i.backUrl)}">See all products</a></p>`,
+    title,
+    `<h1>${esc(title)}</h1><p>${esc(message)}</p>` +
+      (action ? `<p><a class="btn" href="${esc(action.href)}">${esc(action.label)}</a></p>` : "") +
+      (backUrl ? `<p><a href="${esc(backUrl)}">See all products</a></p>` : ""),
   );
 }
 
-export function messagePageHtml(title: string, message: string, backUrl?: string): string {
-  return doc(title, `<h1>${esc(title)}</h1><p>${esc(message)}</p>${backUrl ? `<p><a href="${esc(backUrl)}">See all products</a></p>` : ""}`);
-}
-
-export function htmlResponse(html: string, opts: { status?: number; cacheSeconds?: number } = {}) {
+/** HTML with strict headers. scriptNonce allows the one inline script that carries this nonce (the Buy link page). */
+export function htmlResponse(html: string, opts: { status?: number; cacheSeconds?: number; scriptNonce?: string } = {}) {
+  const script = opts.scriptNonce ? ` script-src 'nonce-${opts.scriptNonce}';` : "";
   return new Response(html, {
     status: opts.status ?? 200,
     headers: {
@@ -240,8 +234,8 @@ export function htmlResponse(html: string, opts: { status?: number; cacheSeconds
       "X-Robots-Tag": "noindex",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      // Inline styles only; forms post here and are then sent on to the store's checkout (https).
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src https:; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'",
+      // Inline styles; no script unless the page carries the nonce. Forms post to https only (COD confirmation page).
+      "Content-Security-Policy": `default-src 'none';${script} style-src 'unsafe-inline'; img-src https:; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'`,
     },
   });
 }

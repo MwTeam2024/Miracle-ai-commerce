@@ -1,0 +1,247 @@
+import { formatMoney, toAmount } from "../../catalog/money";
+import { doc, esc } from "./aipage";
+
+// Cash on Delivery from an AI chat, without a checkout page (Buy link with &pay=cod). Three small pages:
+//   1. details: the item and the delivery details the buyer gave in the chat (read from the part after "#" in the
+//      browser, so they never reach our server's request log), editable; "Send code" (POST).
+//   2. code: the 6-digit code sent by SMS to the buyer's mobile; "Place order" (POST).
+//   3. done: the order number.
+// The order goes through the same tools as our MCP server (create_cart, create_checkout cod, confirm_checkout).
+// Rendering only: see cod-link.server.ts for the steps.
+
+export type CodFields = {
+  name: string;
+  phone: string;
+  address: string;
+  city: string;
+  state: string;
+  pin: string;
+  email: string;
+};
+
+type FieldSpec = {
+  key: keyof CodFields;
+  label: string;
+  type: string;
+  autocomplete: string;
+  max: number;
+  required: boolean;
+  inputmode?: string;
+};
+
+export const COD_FIELDS: FieldSpec[] = [
+  {
+    key: "name",
+    label: "Full name",
+    type: "text",
+    autocomplete: "name",
+    max: 60,
+    required: true,
+  },
+  {
+    key: "phone",
+    label: "Mobile number",
+    type: "tel",
+    autocomplete: "tel-national",
+    max: 20,
+    required: true,
+    inputmode: "tel",
+  },
+  {
+    key: "address",
+    label: "Address (house, street, area)",
+    type: "text",
+    autocomplete: "street-address",
+    max: 120,
+    required: true,
+  },
+  {
+    key: "city",
+    label: "City",
+    type: "text",
+    autocomplete: "address-level2",
+    max: 50,
+    required: true,
+  },
+  {
+    key: "state",
+    label: "State",
+    type: "text",
+    autocomplete: "address-level1",
+    max: 50,
+    required: true,
+  },
+  {
+    key: "pin",
+    label: "PIN code",
+    type: "text",
+    autocomplete: "postal-code",
+    max: 10,
+    required: true,
+    inputmode: "numeric",
+  },
+  {
+    key: "email",
+    label: "Email (optional)",
+    type: "email",
+    autocomplete: "email",
+    max: 120,
+    required: false,
+  },
+];
+
+export const EMPTY_FIELDS: CodFields = {
+  name: "",
+  phone: "",
+  address: "",
+  city: "",
+  state: "",
+  pin: "",
+  email: "",
+};
+
+/** The details form as posted; every value trimmed and cut to its field's length. */
+export function readCodFields(form: FormData): CodFields {
+  const out = { ...EMPTY_FIELDS };
+  for (const f of COD_FIELDS) {
+    const v = form.get(f.key);
+    out[f.key] =
+      typeof v === "string"
+        ? v.replace(/\s+/g, " ").trim().slice(0, f.max)
+        : "";
+  }
+  return out;
+}
+
+/** Runs in the browser: fills empty fields from the part after "#", then removes it from the address bar. */
+export const FILL_JS = String.raw`(function () {
+  var d = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
+  var keys = { name: ["name"], phone: ["phone", "mobile"], address: ["address", "street"], city: ["city"], state: ["state"], pin: ["pin", "pincode", "zip"], email: ["email"] };
+  for (var k in keys) {
+    var el = document.getElementById("f-" + k);
+    if (!el || el.value) continue;
+    for (var i = 0; i < keys[k].length; i++) {
+      var v = (d.get(keys[k][i]) || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+      if (v) { el.value = v.slice(0, el.maxLength > 0 ? el.maxLength : 200); break; }
+    }
+  }
+  if (location.hash && history.replaceState) history.replaceState(null, "", location.pathname + location.search);
+})();`;
+
+const errorLine = (e?: string) =>
+  e ? `<p class="error" role="alert">${esc(e)}</p>` : "";
+
+function itemBox(i: {
+  itemName: string;
+  imageUrl?: string | null;
+  lines: string[];
+}) {
+  return `<div class="guide item">${i.imageUrl ? `<img src="${esc(i.imageUrl)}" alt="">` : ""}<div><h3>${esc(i.itemName)}</h3>${i.lines
+    .map((l) => `<p>${esc(l)}</p>`)
+    .join("")}</div></div>`;
+}
+
+export function codFormHtml(i: {
+  storeName: string;
+  storeUrl: string;
+  itemName: string;
+  imageUrl: string | null;
+  price: string;
+  currency: string;
+  qty: number;
+  values: CodFields;
+  actionUrl: string;
+  nonce: string;
+  error?: string;
+}) {
+  const each = toAmount(i.price);
+  const priceLine =
+    i.qty > 1 && each != null
+      ? `${formatMoney(i.price, i.currency)} × ${i.qty} = ${formatMoney(each * i.qty, i.currency)}`
+      : formatMoney(i.price, i.currency);
+  const inputs = COD_FIELDS.map(
+    (f) =>
+      `<label for="f-${f.key}">${esc(f.label)}</label><input id="f-${f.key}" name="${f.key}" type="${f.type}" autocomplete="${f.autocomplete}" maxlength="${f.max}"` +
+      `${f.inputmode ? ` inputmode="${f.inputmode}"` : ""}${f.required ? " required" : ""} value="${esc(i.values[f.key])}">`,
+  ).join("\n");
+  return doc(
+    `Cash on Delivery: ${i.storeName}`,
+    `<h1>Cash on Delivery order</h1>
+${itemBox({ itemName: i.itemName, imageUrl: i.imageUrl, lines: [priceLine, `Sold by ${i.storeName}. Delivery charges, if any, are shown before you confirm.`] })}
+${errorLine(i.error)}
+<form method="post" action="${esc(i.actionUrl)}" class="guide" style="margin-top:12px">
+<input type="hidden" name="step" value="send">
+${inputs}
+<p class="muted">We send a 6-digit code to this mobile number. The order is placed only after you enter it. You pay in cash when it is delivered.</p>
+<button class="btn" type="submit">Send code</button>
+</form>
+<p class="muted">Sold and delivered by <a href="${esc(i.storeUrl)}">${esc(i.storeName)}</a>.</p>
+<script nonce="${esc(i.nonce)}">${FILL_JS}</script>`,
+  );
+}
+
+export function codCodeHtml(i: {
+  storeName: string;
+  itemName: string;
+  qty: number;
+  totalText: string;
+  breakdown?: {
+    subtotal_text: string;
+    shipping_text: string;
+    tax_text: string | null;
+  } | null;
+  sentTo: string | null;
+  testMode: boolean;
+  checkoutId: string;
+  actionUrl: string;
+  error?: string;
+  notice?: string;
+}) {
+  const lines = [
+    `Total ${i.totalText}, to pay in cash on delivery`,
+    ...(i.breakdown
+      ? [
+          `Items ${i.breakdown.subtotal_text} · Delivery ${i.breakdown.shipping_text}${i.breakdown.tax_text ? ` · Tax ${i.breakdown.tax_text}` : ""}`,
+        ]
+      : []),
+  ];
+  const hidden = `<input type="hidden" name="checkout" value="${esc(i.checkoutId)}">`;
+  const where = i.sentTo
+    ? `the code sent to ${i.sentTo}`
+    : "the code sent to your mobile";
+  return doc(
+    `Enter your code: ${i.storeName}`,
+    `<h1>Enter the code</h1>
+${itemBox({ itemName: i.qty > 1 ? `${i.itemName} × ${i.qty}` : i.itemName, lines })}
+${i.notice ? `<p class="ok" role="status">${esc(i.notice)}</p>` : ""}${errorLine(i.error)}
+<form method="post" action="${esc(i.actionUrl)}" class="guide" style="margin-top:12px">
+<input type="hidden" name="step" value="confirm">${hidden}
+<label for="code">Type ${esc(where)}</label>
+<input id="code" name="code" class="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus>
+<button class="btn" type="submit">Place order</button>
+</form>
+<form method="post" action="${esc(i.actionUrl)}"><input type="hidden" name="step" value="resend">${hidden}
+<p class="muted">No code? <button class="linkbtn" type="submit">Send a new code</button>. The code expires in 10 minutes.</p></form>
+${
+  i.testMode
+    ? `<p class="muted">Test store: no SMS is sent. The store owner sees the code in the Miracle AI Commerce app in Shopify admin (Carts and orders → Test confirmation codes).</p>`
+    : ""
+}`,
+  );
+}
+
+export function codDoneHtml(i: {
+  storeName: string;
+  storeUrl: string;
+  orderName: string;
+  totalText: string;
+}) {
+  return doc(
+    `Order placed: ${i.storeName}`,
+    `<h1 class="ok">Order placed</h1>
+<div class="guide"><h3>Order ${esc(i.orderName)}</h3>
+<p>Pay ${esc(i.totalText)} in cash when it is delivered.</p>
+<p class="muted">${esc(i.storeName)} will contact you on your mobile number about the delivery. You can close this page and go back to the chat.</p></div>
+<p><a href="${esc(i.storeUrl)}">${esc(i.storeName)}</a></p>`,
+  );
+}

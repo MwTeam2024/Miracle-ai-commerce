@@ -25,6 +25,8 @@ const STATE_LOOKUP = new Map<string, string>([
   ["jammukashmir", "JK"], ["andamannicobar", "AN"], ["dadranagarhaveli", "DN"],
   ["dadraandnagarhavelianddamananddiu", "DN"],
 ]);
+/** State code by name, code or common alias, keyed by the name in lower case letters only ("tamilnadu"). */
+export const STATE_CODE_BY_KEY: Record<string, string> = Object.fromEntries(STATE_LOOKUP);
 
 export type CodDetailsInput = {
   name?: unknown;

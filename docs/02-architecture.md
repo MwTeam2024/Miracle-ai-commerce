@@ -91,7 +91,13 @@ results with merchant name. Live stock and price are re-checked from Shopify (St
 created, because the synced copy can be minutes old.
 
 - AI page (`/ai/{shop}`, `/ai/{shop}/llms.txt`): products and Buy links for AI assistants that read a link (no plugin).
-  The buy page (`/ai/{shop}/buy`) creates nothing on GET; its POST runs create_cart and create_checkout (channel LINK).
+  A Buy link (`/ai/{shop}/buy?v=&q=`) creates nothing on our side: a small page forwards the buyer to the store's own
+  checkout permalink (`https://{store}/buy/...`, from the store's `/.well-known/ucp`; legacy `/cart/...` otherwise).
+  The AI assistant asks for the delivery details in the chat and adds them after `#`, so they are filled in at
+  checkout without ever reaching our server or its request log.
+  With `&pay=cod` (store has Cash on Delivery and a way to send codes) the link opens our own short page instead: the
+  details are filled in from `#`, "Send code" runs create_cart + create_checkout (cod, channel LINK) which texts a
+  6-digit code, and "Place order" runs confirm_checkout with it. No checkout page; the order exists only after the code.
 
 ### 4. Cart and checkout
 | Mode | When | How |

@@ -209,12 +209,19 @@ public domain and OpenAI's review.
 The AI page `https://<tunnel>/ai/miracle-agentic-commerce.myshopify.com` lists every product shown to AI with prices
 and a Buy link per variant (the app's AI platforms page shows the link). Paste it into ChatGPT with the question:
 
-> Read https://<tunnel>/ai/miracle-agentic-commerce.myshopify.com and find me a t-shirt under 100. Give me the Buy link.
+> Read https://<tunnel>/ai/miracle-agentic-commerce.myshopify.com and find me a t-shirt under 100. I want to order it.
 
-ChatGPT reads the page with its web tool and answers from it. The Buy link opens our buy page (live price, quantity);
-"Continue to … checkout" creates the cart and checkout and opens the store's checkout. Opening a Buy link never orders
-anything. Organic ChatGPT results without the link are not possible for a development store: Shopify keeps every
-development store behind a password.
+ChatGPT reads the page with its web tool and answers from it. As the page tells it, it asks for the size, quantity and
+delivery details in the chat and gives a Buy link with them after `#`. The link opens the store's own checkout with the
+details filled in; the buyer picks a payment method (Cash on Delivery if the store offers it) and places the order.
+Opening a Buy link never orders anything. A development store sits behind a password: open the store and enter its
+password in the same browser first, or the link lands on the password page.
+
+With Cash on Delivery on (Settings) the buyer can also say "Cash on Delivery": ChatGPT then gives the Buy link with
+`&pay=cod`, which opens our short page with the details filled in (no checkout page and no store password needed).
+"Send code" sends the 6-digit code (test mode: no SMS, the code is under Carts and orders → Test confirmation codes),
+and "Place order" with that code creates the order in Shopify. Organic ChatGPT results without the link
+are not possible for a development store for the same reason.
 
 ## Manual test checklist on the dev store
 
