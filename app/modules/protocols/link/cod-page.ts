@@ -4,7 +4,8 @@ import { doc, esc, MAX_QTY } from "./aipage";
 // Cash on Delivery from an AI chat, without a checkout page: what a Buy link opens when the store offers Cash on
 // Delivery (with a link to the store's checkout for paying online). Three small pages:
 //   1. details: the item and the delivery details the buyer gave in the chat (read from the part after "#" in the
-//      browser, so they never reach our server's request log), editable; "Send code" (POST).
+//      browser, so they never reach our server's request log), shown as a short summary when the chat gave them all,
+//      editable; "Send code" (POST).
 //   2. code: the 6-digit code sent by SMS to the buyer's mobile; "Place order" (POST).
 //   3. done: the order number.
 // The order goes through the same tools as our MCP server (create_cart, create_checkout cod, confirm_checkout).
@@ -114,19 +115,44 @@ export function readCodFields(form: FormData): CodFields {
   return out;
 }
 
-/** Runs in the browser: fills empty fields from the part after "#", then removes it from the address bar. */
+/**
+ * Runs in the browser: fills empty fields from the part after "#", then removes it from the address bar. When the
+ * chat gave every delivery detail, the fields fold into a short "Deliver to" summary (with "Change details"), so the
+ * buyer only taps "Send code". Without script the full form shows.
+ */
 export const FILL_JS = String.raw`(function () {
-  var d = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
+  // Some assistants add "?utm_source=..." to the very end of a link, after the details.
+  var d = new URLSearchParams(String(location.hash || "").replace(/^#/, "").replace(/\?utm_[a-z]+=.*$/i, ""));
   var keys = { name: ["name"], phone: ["phone", "mobile"], address: ["address", "street"], city: ["city"], state: ["state"], pin: ["pin", "pincode", "zip"], email: ["email"] };
+  var get = function (id) { return document.getElementById(id); };
   for (var k in keys) {
-    var el = document.getElementById("f-" + k);
+    var el = get("f-" + k);
     if (!el || el.value) continue;
     for (var i = 0; i < keys[k].length; i++) {
       var v = (d.get(keys[k][i]) || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
       if (v) { el.value = v.slice(0, el.maxLength > 0 ? el.maxLength : 200); break; }
     }
   }
-  var online = document.getElementById("pay-online");
+  var box = get("from-chat"), fields = get("fields");
+  if (box && fields && location.hash) {
+    var complete = true;
+    for (k in keys) {
+      var f = get("f-" + k);
+      if (!f || (k !== "email" && !f.value) || (f.checkValidity && !f.checkValidity())) complete = false;
+    }
+    if (complete) {
+      var val = function (key) { return get("f-" + key).value; };
+      get("s-name").textContent = val("name");
+      get("s-phone").textContent = val("phone");
+      get("s-address").textContent = val("address") + ", " + val("city") + ", " + val("state") + " " + val("pin");
+      get("s-email").textContent = val("email");
+      get("s-email").hidden = !val("email");
+      fields.hidden = true;
+      box.hidden = false;
+      get("edit").onclick = function () { box.hidden = true; fields.hidden = false; get("f-name").focus(); };
+    }
+  }
+  var online = get("pay-online");
   if (online && location.hash) online.href = online.href.split("#")[0] + location.hash;
   if (location.hash && history.replaceState) history.replaceState(null, "", location.pathname + location.search);
 })();`;
@@ -178,7 +204,11 @@ ${errorLine(i.error)}
 <form method="post" action="${esc(i.actionUrl)}" class="guide" style="margin-top:12px">
 <input type="hidden" name="step" value="send">
 <label for="f-qty">Quantity</label> <select id="f-qty" name="qty">${qtyOptions}</select>
+<div id="from-chat" hidden><h3>Deliver to</h3><p id="s-name"></p><p id="s-phone"></p><p id="s-address"></p><p id="s-email"></p>
+<p class="muted">Details from your chat. <button class="linkbtn" type="button" id="edit">Change details</button></p></div>
+<div id="fields">
 ${inputs}
+</div>
 <p class="muted">We send a 6-digit code to this mobile number. The order is placed only after you enter it. You pay in cash when it is delivered.</p>
 <button class="btn" type="submit">Send code</button>
 </form>

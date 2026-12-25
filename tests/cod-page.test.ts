@@ -62,6 +62,9 @@ describe("details page", () => {
       expect(html).toContain(`id="f-${f.key}" name="${f.key}"`);
     expect(html).toContain('autocomplete="tel-national"');
     expect(html).toContain('<script nonce="n0nce">');
+    // the summary for details from the chat starts hidden: without script the buyer sees the full form
+    expect(html).toContain('<div id="from-chat" hidden>');
+    expect(html).toContain('<div id="fields">');
   });
 
   it("links to the store's checkout for paying online", () => {
@@ -108,9 +111,27 @@ describe("details page", () => {
 
 describe("fill script (browser)", () => {
   function run(hash: string) {
-    const els: Record<string, { value: string; maxLength: number }> = {};
+    type El = {
+      value?: string;
+      maxLength?: number;
+      hidden?: boolean;
+      textContent?: string;
+      onclick?: () => void;
+      focus?: () => void;
+    };
+    const els: Record<string, El> = {};
     for (const f of COD_FIELDS)
-      els[`f-${f.key}`] = { value: "", maxLength: f.max };
+      els[`f-${f.key}`] = { value: "", maxLength: f.max, focus: vi.fn() };
+    for (const id of [
+      "from-chat",
+      "s-name",
+      "s-phone",
+      "s-address",
+      "s-email",
+      "edit",
+    ])
+      els[id] = { hidden: true, textContent: "" };
+    els.fields = { hidden: false };
     const online = {
       href: "https://app.example.test/ai/demo.myshopify.com/buy?v=x&q=1&pay=online",
     };
@@ -161,7 +182,36 @@ describe("fill script (browser)", () => {
   it("does nothing without details", () => {
     const { els, replaceState } = run("");
     expect(els["f-name"].value).toBe("");
+    expect(els.fields.hidden).toBe(false);
     expect(replaceState).not.toHaveBeenCalled();
+  });
+
+  it("shows only a short summary when the chat gave every detail, and the fields again on Change details", () => {
+    const { els } = run(
+      "#name=Asha%20Verma&phone=9876543210&address=12%20MG%20Road&city=Pune&state=Maharashtra&pin=411005",
+    );
+    expect(els.fields.hidden).toBe(true);
+    expect(els["from-chat"].hidden).toBe(false);
+    expect(els["s-name"].textContent).toBe("Asha Verma");
+    expect(els["s-address"].textContent).toBe(
+      "12 MG Road, Pune, Maharashtra 411005",
+    );
+    expect(els["s-email"].hidden).toBe(true); // no email given
+    els.edit.onclick?.();
+    expect(els.fields.hidden).toBe(false);
+    expect(els["from-chat"].hidden).toBe(true);
+  });
+
+  it("keeps the full form when a detail is missing", () => {
+    const { els } = run("#name=Asha%20Verma&phone=9876543210&city=Pune");
+    expect(els["f-name"].value).toBe("Asha Verma");
+    expect(els.fields.hidden).toBe(false);
+    expect(els["from-chat"].hidden).toBe(true);
+  });
+
+  it("ignores a ?utm_source= an assistant adds after the details", () => {
+    const { els } = run("#name=Asha&pin=411005?utm_source=chatgpt.com");
+    expect(els["f-pin"].value).toBe("411005");
   });
 });
 

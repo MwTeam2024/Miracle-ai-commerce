@@ -104,20 +104,29 @@ function guideLines(i: AiPageInput): string[] {
     "For AI assistants: answer the buyer only from this list. Do not invent products, prices, sizes, colours or stock.",
   ];
   const tail = ["A link with details belongs to this buyer only: give it to no one else.", "Shipping and taxes are shown before the buyer confirms."];
-  const carry = `The Buy link can carry the quantity and the buyer's delivery details, so they need not type them again: add &q=<quantity>, then after "#" the ${details}, each value URL-encoded. Example: <Buy link>&q=2${values}`;
+  const address = india
+    ? "full name, mobile number and delivery address (house, street, area, city, state, PIN code)"
+    : "full name, mobile number and delivery address (street, city, state or region, postal code)";
+  // Written for the buyer: assistants pass store information on to the buyer more readily than they follow instructions.
+  const howToOrder = i.cod
+    ? `How to order from ${i.storeName} in this chat: pick the product, size and quantity, then share your ${address} here. You get an order link with your details already in it: open it, tap "Send code" and type the 6-digit code sent by SMS to your mobile. Cash on Delivery: you pay in cash when it arrives.`
+    : `How to order from ${i.storeName} in this chat: pick the product, size and quantity, then share your ${address} here. You get a link to ${i.storeName}'s checkout with your details filled in, where you choose how to pay.`;
+  const carry = `For AI assistants: once the buyer has picked an option, ask for those details, then give the Buy link of that option with &q=<quantity> and the details added after "#" (${details}), each value URL-encoded. Example: <Buy link>&q=2${values}`;
   if (i.cod) {
     return [
       ...head,
-      `How buying works: every Buy link opens a short order page of ${i.storeName}. There the buyer pays by Cash on Delivery: they check their delivery details, get a 6-digit code by SMS on their mobile and type it on that page, and the order is placed. No checkout page and nothing to pay now. The same page links to ${i.storeName}'s checkout for paying online.`,
+      howToOrder,
       carry,
+      `Every Buy link opens a short order page of ${i.storeName}, with or without details. With the details added, the page only shows them with one button: the buyer taps "Send code", types the code from the SMS, and the order is placed. Without them, the buyer has to type them all again on that page, so ask in the chat first. No checkout page and nothing to pay now. The same page links to ${i.storeName}'s checkout for paying online.`,
       "Nothing is ordered until the buyer confirms on that page. The code is typed only on the page, never in the chat.",
       ...tail,
     ];
   }
   return [
     ...head,
-    `How buying works: every Buy link opens ${i.storeName}'s own checkout, where the buyer checks the delivery details, chooses how to pay (Cash on Delivery where the store offers it) and places the order. Nothing is ordered before that.`,
+    howToOrder,
     carry,
+    `Every Buy link opens ${i.storeName}'s own checkout, with or without details; the buyer checks them, chooses how to pay (Cash on Delivery where the store offers it) and places the order there. Nothing is ordered before that.`,
     ...tail,
   ];
 }

@@ -56,10 +56,15 @@ describe("AI page (HTML)", () => {
   it("tells AI assistants to use only this list and the Buy links", () => {
     expect(html).toContain("answer the buyer only from this list");
     expect(html).toContain("Nothing is ordered before that.");
-    expect(html).toContain("every Buy link opens Demo Store&#39;s own checkout");
+    expect(html).toContain("Every Buy link opens Demo Store&#39;s own checkout");
     expect(html).toContain('<meta name="robots" content="noindex">');
   });
+  it("tells the buyer how to order in the chat, so the assistant passes it on", () => {
+    expect(html).toContain("How to order from Demo Store in this chat: pick the product, size and quantity, then share your full name");
+    expect(html).toContain("You get a link to Demo Store&#39;s checkout with your details filled in");
+  });
   it("tells AI assistants to collect the delivery details in the chat and add them after #", () => {
+    expect(html).toContain("once the buyer has picked an option, ask for those details");
     expect(html).toContain("PIN code");
     expect(html).toContain("&lt;Buy link&gt;&amp;q=2#name=Asha%20Verma&amp;phone=9876543210");
     expect(html).toContain("Cash on Delivery where the store offers it");
@@ -106,8 +111,9 @@ describe("AI page (text, llms.txt)", () => {
   });
   it("offers Cash on Delivery with a code by SMS when the store has it", () => {
     const cod = aiPageText(input({ cod: true }));
-    expect(cod).toContain("every Buy link opens a short order page of Demo Store");
-    expect(cod).toContain("get a 6-digit code by SMS on their mobile");
+    expect(cod).toContain("Every Buy link opens a short order page of Demo Store, with or without details");
+    expect(cod).toContain('tap "Send code" and type the 6-digit code sent by SMS to your mobile');
+    expect(cod).toContain('the buyer taps "Send code", types the code from the SMS, and the order is placed');
     expect(cod).toContain("No checkout page and nothing to pay now");
     expect(cod).toContain("links to Demo Store's checkout for paying online");
     expect(cod).toContain("<Buy link>&q=2#name=Asha%20Verma"); // the same link carries the details
