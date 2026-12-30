@@ -26,7 +26,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     db.checkout.count({ where: { status: "HANDED_OFF", createdAt: { gte: since } } }),
     db.checkout.count({ where: { status: "COMPLETED", createdAt: { gte: since } } }),
     view === "orders"
-      ? db.order.findMany({ orderBy: { createdAt: "desc" }, take: 50, include: { checkout: { select: { platformKey: true, mode: true } } } })
+      ? db.order.findMany({ where: { aiVia: null }, orderBy: { createdAt: "desc" }, take: 50, include: { checkout: { select: { platformKey: true, mode: true } } } })
       : [],
     view === "checkouts"
       ? db.checkout.findMany({

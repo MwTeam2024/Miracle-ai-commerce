@@ -1,17 +1,11 @@
 import type { ActionFunctionArgs } from "react-router";
-import { handleMcp, mcpNotAllowed, mcpOptions } from "../modules/protocols/mcp/server.server";
-import { clientIp, hit, tooManyRequests } from "../modules/security/rate-limit.server";
+import { allStoresMcp } from "../modules/protocols/mcp/endpoints.server";
+import { mcpNotAllowed } from "../modules/protocols/mcp/server.server";
 
-// POST /mcp — our MCP server for all connected stores (ChatGPT app, Claude connector, other agents).
-// Each tool checks which stores this surface may show (merchant settings "outside AI assistants").
+// POST /mcp — our MCP server for all listed stores (ChatGPT plugin, Claude connector, other agents).
+// Anyone may search; cart, checkout and orders ask for the buyer's login at the store when the store wants it
+// (OAuth: docs/07-customers-oauth.md). Each tool also checks the merchant's switches.
 
 export const loader = () => mcpNotAllowed();
 
-export const action = async ({ request }: ActionFunctionArgs) => {
-  if (request.method === "OPTIONS") return mcpOptions();
-  if (request.method !== "POST") return mcpNotAllowed();
-  const ip = clientIp(request);
-  const limit = await hit({ key: `mcp:${ip}`, max: 300, windowSec: 60 });
-  if (!limit.ok) return tooManyRequests(limit);
-  return handleMcp(request, { surface: "own_mcp", channel: "MCP", ip });
-};
+export const action = ({ request }: ActionFunctionArgs) => allStoresMcp(request);

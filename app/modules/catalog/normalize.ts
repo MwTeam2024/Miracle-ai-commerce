@@ -1,3 +1,4 @@
+import { checkProduct, hiddenFromSearchOf, reviewsOf } from "../agentic/catalog-rules";
 import { gidToId, gidType } from "../shopify/gid";
 
 // Admin GraphQL product/variant fields we sync. The bulk query (all products) and the single-product
@@ -195,6 +196,29 @@ export function toProductRow(p: AdminProduct, variants: VariantRow[], ctx: SyncC
     .slice(0, MAX_IMAGES)
     .map((m) => ({ url: m.image!.url!, alt: m.image!.altText ?? null }));
   if (!images.length && featured?.url) images.push({ url: featured.url, alt: featured.altText ?? null });
+  const options = (p.options ?? []).map((o) => ({ name: o.name, values: (o.optionValues ?? []).map((v) => v.name) }));
+  const publishedOnline = isOnOnlineStore(p); // onlineStoreUrl alone is null while the store has a password
+  const minPrice = prices.length ? Math.min(...prices) : null;
+  const rawMetafields = extras?.metafields ?? [];
+  const hiddenFromSearch = hiddenFromSearchOf(rawMetafields);
+  const reviews = reviewsOf(rawMetafields);
+  // Shopify Catalog checks (agentic storefronts): saved with the product so the AI visibility page can filter them.
+  const ai = checkProduct({
+    title: p.title,
+    descriptionText: p.description ?? null,
+    productType: p.productType || null,
+    vendor: p.vendor || null,
+    tags,
+    status,
+    publishedOnline,
+    imageCount: images.length,
+    category: p.category?.fullName ?? null,
+    minPrice,
+    options,
+    hiddenFromSearch,
+    reviewCount: reviews.count,
+    variants: variants.map((v) => ({ barcode: v.barcode })),
+  });
   return {
     shopifyProductId: gidToId(p.id),
     handle: p.handle,
@@ -204,19 +228,26 @@ export function toProductRow(p: AdminProduct, variants: VariantRow[], ctx: SyncC
     vendor: p.vendor || null,
     tags,
     status,
-    publishedOnline: isOnOnlineStore(p), // onlineStoreUrl alone is null while the store has a password
+    publishedOnline,
     onlineStoreUrl: p.onlineStoreUrl ?? null,
     featuredImageUrl: featured?.url ?? images[0]?.url ?? null,
     images,
-    options: (p.options ?? []).map((o) => ({ name: o.name, values: (o.optionValues ?? []).map((v) => v.name) })),
-    metafields: pickMetafields(extras?.metafields ?? []),
+    options,
+    metafields: pickMetafields(rawMetafields),
     category: p.category?.fullName ?? null,
-    minPrice: prices.length ? Math.min(...prices).toFixed(2) : null,
+    minPrice: minPrice != null ? minPrice.toFixed(2) : null,
     maxPrice: prices.length ? Math.max(...prices).toFixed(2) : null,
     currency: ctx.currency,
     available: status === "ACTIVE" && variants.some((v) => v.availableForSale),
     excluded: tags.some((t) => excludedTags.has(t.trim().toLowerCase())),
     searchText: buildSearchText(p, variants),
+    hiddenFromSearch,
+    reviewRating: reviews.rating != null ? reviews.rating.toFixed(2) : null,
+    reviewCount: reviews.count,
+    aiEligible: ai.eligible,
+    aiScore: ai.score,
+    aiIssues: ai.issues as string[],
+    aiCheckedAt: new Date(),
     syncError: null,
     shopifyUpdatedAt: p.updatedAt ? new Date(p.updatedAt) : null,
     syncedAt: new Date(),

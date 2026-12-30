@@ -19,13 +19,18 @@ launching to client stores, the App Store or AI directories needs his approval s
 - [docs/04-api.md](docs/04-api.md): MCP server, commerce tools, REST gateway, widget API, errors, rate limits
 - [docs/05-setup.md](docs/05-setup.md): run it on a Windows laptop with a development store
 - [docs/06-deploy.md](docs/06-deploy.md): production server, PM2, Nginx, backups, key rotation, security checklist
+- [docs/07-customers-oauth.md](docs/07-customers-oauth.md): buyer login, AI app login (OAuth), store pages, setup steps
+- [docs/08-ai-visibility.md](docs/08-ai-visibility.md): Shopify agentic storefronts: store and product checks, listing score, orders from AI apps
 
 ## Code map
 
 | Folder | What |
 |---|---|
-| `app/routes/app.*` | Merchant dashboard (Polaris web components): overview, products, AI platforms, carts and orders, settings, billing |
+| `app/routes/app.*` | Merchant dashboard (Polaris web components): overview, AI visibility, products, AI platforms, carts and orders, settings, billing |
+| `app/modules/agentic` | AI visibility: Shopify Catalog checks per product, store requirements per AI channel, orders from AI apps |
 | `app/routes/mcp*.tsx`, `proxy.*`, `api.v1.*` | MCP server, app proxy (chat widget, store MCP), REST gateway |
+| `app/routes/oauth.*`, `[.]well-known.*`, `stores.*`, `s.$slug`, `api.commerce.*`, `api.merchant.*` | AI app login (OAuth), store list and pages, buyer and merchant APIs |
+| `app/modules/oauth`, `customers`, `marketplace` | OAuth server, buyer login with the store's customer account, store pages |
 | `app/modules/catalog` | Product sync (bulk operation + webhooks), search (Hinglish parser, trigram), live price checks |
 | `app/modules/commerce`, `payments` | Carts (Storefront API), checkout (Shopify checkout, payment links, COD with OTP), orders |
 | `app/modules/tools` | The commerce tools every AI surface uses (validation, rate limits, logging) |
@@ -36,6 +41,7 @@ launching to client stores, the App Store or AI directories needs his approval s
 | `prisma/` | PostgreSQL schema and migration |
 | `tests/` | Unit tests (`npm test`) |
 | `worker.ts`, `ecosystem.config.cjs`, `scripts/` | Job worker, PM2 file, plans seed, submissions, load test, key rotation |
+| `deploy/nginx/` | Nginx files for the VPS (main site, `api.`, `mcp.`, `auth.`) |
 
 ## Commands
 

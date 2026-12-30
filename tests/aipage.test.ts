@@ -160,3 +160,11 @@ describe("inputs and headers", () => {
     expect(htmlResponse("x", { scriptNonce: "abc123" }).headers.get("Content-Security-Policy")).toContain("script-src 'nonce-abc123';");
   });
 });
+
+describe("page headers", () => {
+  it("send our own Origin on same-site form posts (no-referrer would make browsers send Origin: null)", () => {
+    const res = htmlResponse("<p>x</p>");
+    expect(res.headers.get("Referrer-Policy")).toBe("same-origin");
+    expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
+  });
+});

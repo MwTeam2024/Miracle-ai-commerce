@@ -16,6 +16,10 @@ export type JobMap = {
   "order-refresh": { merchantId: string; shopifyOrderId: string };
   "cod-verify": { merchantId: string; shopifyOrderId: string };
   "billing-sync": { merchantId: string };
+  // AI visibility (agentic/): AI app of a new order, scan of recent orders, Shopify Catalog checks of stored products
+  "order-attribution": { merchantId: string; shopifyOrderId: string; attempt?: number }; // attempt: 0 = first look
+  "ai-orders-scan": { merchantId: string };
+  "ai-checks": { merchantId: string };
   // Schedules: fan out per-merchant jobs / clean up
   nightly: Record<string, never>;
   maintenance: Record<string, never>;

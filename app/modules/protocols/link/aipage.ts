@@ -242,7 +242,10 @@ export function htmlResponse(html: string, opts: { status?: number; cacheSeconds
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": opts.cacheSeconds ? `public, max-age=${opts.cacheSeconds}` : "no-store",
       "X-Robots-Tag": "noindex",
-      "Referrer-Policy": "no-referrer",
+      // same-origin, not no-referrer: with no-referrer browsers send "Origin: null" on form posts, and our store
+      // pages' Buy and Log out forms are accepted only with our own Origin (fromOurSite). Other sites still get no
+      // referrer.
+      "Referrer-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
       // Inline styles; no script unless the page carries the nonce. Forms post to https only (COD confirmation page).
       "Content-Security-Policy": `default-src 'none';${script} style-src 'unsafe-inline'; img-src https:; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'`,

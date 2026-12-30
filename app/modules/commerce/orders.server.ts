@@ -1,5 +1,7 @@
 import type { Checkout, PaymentStatus } from "@prisma/client";
 import { forMerchant, systemDb } from "../../db.server";
+import { saveAiOrder, updateAiOrder, type AiOrderData } from "../agentic/ai-orders.server";
+import { classifyOrder, hostOf, utmSourceOf } from "../agentic/attribution";
 import { formatMoney } from "../catalog/money";
 import { adminFor } from "../merchants/access.server";
 import { hashIdentifier } from "../security/crypto.server";
@@ -34,6 +36,12 @@ export type ReducedOrder = {
   cart_ref: string | null;
   phone_hash: string | null;
   email_hash: string | null;
+  // Where the buyer came from (AI attribution, agentic/attribution.ts): only the referrer's host name and the
+  // landing page's utm_source, never full URLs (they can carry personal data).
+  created_at?: string | null;
+  source_name?: string | null;
+  referrer_host?: string | null;
+  utm_source?: string | null;
 };
 
 /** Strips an orders/* webhook payload down to what we store; phone and email become hashes. */
@@ -62,6 +70,10 @@ export async function reduceOrderPayload(p: any): Promise<ReducedOrder> {
     cart_ref: attr(ATTR_CART),
     phone_hash: phone ? await hashIdentifier(phone) : null,
     email_hash: email ? await hashIdentifier(email) : null,
+    created_at: p?.created_at ?? null,
+    source_name: typeof p?.source_name === "string" ? p.source_name.slice(0, 100) : null,
+    referrer_host: hostOf(p?.referring_site),
+    utm_source: utmSourceOf(p?.landing_site)?.slice(0, 100) ?? null,
   };
 }
 
@@ -207,11 +219,43 @@ export async function recordOrderFromCheckout(
   });
 }
 
-/** orders/create, orders/updated, orders/cancelled. Orders without our attribute are not copied. */
-export async function syncOrderFromWebhook(merchantId: string, r: ReducedOrder) {
+const aiOrderDataOfWebhook = (r: ReducedOrder): AiOrderData => ({
+  shopifyOrderId: BigInt(r.id),
+  name: r.name,
+  financialStatus: r.financial_status,
+  fulfillmentStatus: r.fulfillment_status,
+  total: r.total_price,
+  refunded: r.refunded,
+  currency: r.currency,
+  cancelledAt: r.cancelled_at ? new Date(r.cancelled_at) : null,
+  processedAt: r.processed_at ? new Date(r.processed_at) : null,
+  createdAt: r.created_at ? new Date(r.created_at) : r.processed_at ? new Date(r.processed_at) : null,
+  shopifyUpdatedAt: r.updated_at ? new Date(r.updated_at) : null,
+});
+
+/**
+ * orders/create, orders/updated, orders/cancelled. Orders through our surfaces (our attribute) are copied with
+ * their payment; orders from an outside AI app (agentic/ai-orders.server.ts) are copied without; other orders are
+ * not stored. checkAttribution: the payload says nothing about AI, ask the Admin API later (job order-attribution).
+ */
+export async function syncOrderFromWebhook(
+  merchantId: string,
+  r: ReducedOrder,
+): Promise<{ status: "processed" } | { status: "skipped"; reason: string; checkAttribution?: boolean }> {
   const checkout = await findCheckout(merchantId, r);
-  const known = await forMerchant(merchantId).order.findFirst({ where: { shopifyOrderId: BigInt(r.id) }, select: { id: true } });
-  if (!checkout && !known) return { status: "skipped" as const, reason: "Not an order from our surfaces" };
+  const known = await forMerchant(merchantId).order.findFirst({ where: { shopifyOrderId: BigInt(r.id) }, select: { id: true, aiVia: true } });
+  if (!checkout && known?.aiVia) {
+    await updateAiOrder(merchantId, known.id, aiOrderDataOfWebhook(r));
+    return { status: "processed" as const };
+  }
+  if (!checkout && !known) {
+    const ai = classifyOrder({ visits: [{ referrerUrl: r.referrer_host ?? null, utmSource: r.utm_source ?? null }] });
+    if (ai) {
+      await saveAiOrder(merchantId, aiOrderDataOfWebhook(r), ai);
+      return { status: "processed" as const };
+    }
+    return { status: "skipped" as const, reason: "Not an order from our surfaces", checkAttribution: true };
+  }
   await upsertOrderAndPayment(merchantId, checkout, {
     shopifyOrderId: BigInt(r.id),
     name: r.name,
@@ -261,7 +305,21 @@ export async function refreshOrder(merchantId: string, shopifyOrderId: bigint, a
   if (!o) return null;
   const db = forMerchant(merchantId);
   const row = await db.order.findFirst({ where: { shopifyOrderId }, include: { checkout: true } });
-  if (row) {
+  if (row?.aiVia && !row.checkout) {
+    // Order from an outside AI app: status only, no payment rows (those are for our own checkouts).
+    await updateAiOrder(merchantId, row.id, {
+      shopifyOrderId,
+      name: o.name,
+      financialStatus: o.displayFinancialStatus,
+      fulfillmentStatus: o.displayFulfillmentStatus,
+      total: o.totalPriceSet.shopMoney.amount,
+      refunded: o.totalRefundedSet?.shopMoney?.amount ?? "0",
+      currency: o.totalPriceSet.shopMoney.currencyCode,
+      cancelledAt: o.cancelledAt ? new Date(o.cancelledAt) : null,
+      processedAt: row.processedAt,
+      shopifyUpdatedAt: o.updatedAt ? new Date(o.updatedAt) : null,
+    });
+  } else if (row) {
     await upsertOrderAndPayment(merchantId, row.checkout, {
       shopifyOrderId,
       name: o.name,

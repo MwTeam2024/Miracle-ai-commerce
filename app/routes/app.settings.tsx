@@ -11,8 +11,13 @@ import { auditMerchantAction, requireMerchant } from "../modules/dashboard/merch
 import { merchantPolicies, syncPolicies, type StorePolicy } from "../modules/merchants/policies.server";
 import { codVerifyDeliveryReady } from "../modules/commerce/cod-verify.server";
 import { smsSender } from "../modules/payments/otp.server";
+import { mcpUrl, siteUrl } from "../env.server";
+import { buyerLoginReadiness } from "../modules/customers/customer-login.server";
+import { normalizeSlug, slugFromShop } from "../modules/marketplace/slug";
+import { checkStoreProfile, saveStoreProfile } from "../modules/marketplace/store-profile.server";
 
-// Settings: which AI surfaces are on, language and tone, payments (Cash on Delivery), policies, privacy.
+// Settings: which AI surfaces are on, store page and buyer login, language and tone, payments (Cash on Delivery),
+// policies, privacy.
 
 const money = z
   .string()
@@ -41,7 +46,14 @@ const SettingsForm = z.object({
     .transform((v) => [...new Set(v.split(",").map((t) => t.trim()).filter(Boolean))].slice(0, 30)),
   messageRetentionDays: z.coerce.number().int().min(1, "At least 1 day").max(90, "At most 90 days"),
   policyNote: z.string().trim().max(1500, "At most 1500 characters"),
+  slug: z.string().max(63, "At most 63 characters").transform(normalizeSlug),
+  isListed: z.boolean(),
+  description: z.string().trim().max(300, "At most 300 characters"),
+  logoUrl: z.string().trim().max(500, "At most 500 characters"),
 });
+
+/** Store fields (merchants table), saved apart from the settings row. */
+const STORE_FIELDS = new Set(["slug", "isListed", "description", "logoUrl"]);
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { merchant, db } = await requireMerchant(request);
@@ -73,6 +85,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       excludedTags: s.excludedTags.join(", "),
       messageRetentionDays: s.messageRetentionDays,
       policyNote: merchantPolicies(s.policies)[0]?.summary ?? "",
+    },
+    store: {
+      slug: merchant.slug ?? slugFromShop(merchant.shopDomain),
+      isListed: merchant.isListed,
+      description: merchant.description ?? "",
+      logoUrl: merchant.logoUrl ?? "",
+      siteUrl: siteUrl(),
+      mcpUrl: mcpUrl(),
+      shopDomain: merchant.shopDomain,
+      buyerLogin: await buyerLoginReadiness(merchant.shopDomain),
     },
     shopifyPolicies: policies.filter((p) => p.source === "shopify"),
     policiesSyncedAt: s.policiesSyncedAt?.toISOString() ?? null,
@@ -114,6 +136,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     excludedTags: String(form.get("excludedTags") ?? ""),
     messageRetentionDays: String(form.get("messageRetentionDays") ?? "30"),
     policyNote: String(form.get("policyNote") ?? ""),
+    slug: String(form.get("slug") ?? ""),
+    isListed: form.has("isListed"),
+    description: String(form.get("description") ?? ""),
+    logoUrl: String(form.get("logoUrl") ?? ""),
   });
   if (!parsed.success) {
     const errors: Record<string, string> = {};
@@ -128,7 +154,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (v.codVerifyEnabled && !codVerifyDeliveryReady(merchant, v.codOtpMode)) {
     errors.codVerifyEnabled = "No SMS provider that can send links is set up yet. On a development store choose the Test option above.";
   }
+  const profile = await checkStoreProfile(merchant, v);
+  Object.assign(errors, profile.errors);
+  const logoUrl = profile.data.logoUrl;
   if (Object.keys(errors).length) return { ok: false, message: "Please fix the marked fields.", errors };
+
+  if (!(await saveStoreProfile(merchant.id, profile.data))) {
+    return { ok: false, message: "Please fix the marked fields.", errors: { slug: "Another store already uses this address." } };
+  }
 
   const s = merchant.settings;
   const shopifyPolicies = (Array.isArray(s.policies) ? (s.policies as unknown as StorePolicy[]) : []).filter((p) => p.source === "shopify");
@@ -160,9 +193,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   });
   if (v.excludedTags.join("|") !== s.excludedTags.join("|")) await recomputeExclusions(db, merchant.id, v.excludedTags);
 
-  const changed = Object.entries(v)
-    .filter(([k]) => k !== "assistantNotes" && k !== "policyNote")
-    .filter(([k, val]) => String((s as any)[k] ?? "") !== String(Array.isArray(val) ? val : (val ?? "")))
+  const before: Record<string, unknown> = { ...s, slug: merchant.slug, isListed: merchant.isListed, description: merchant.description, logoUrl: merchant.logoUrl };
+  const changed = Object.entries({ ...v, logoUrl })
+    .filter(([k]) => k !== "assistantNotes" && k !== "policyNote" && (STORE_FIELDS.has(k) || k in s))
+    .filter(([k, val]) => String(before[k] ?? "") !== String(Array.isArray(val) ? val : (val ?? "")))
     .map(([k]) => k);
   await auditMerchantAction(merchant.id, "settings.update", { changed });
   return { ok: true, message: "Settings saved", errors: {} };
@@ -213,6 +247,37 @@ export default function Settings() {
               defaultValue={s.excludedTags}
               {...(err("excludedTags") ? { error: err("excludedTags") } : {})}
             />
+          </s-stack>
+        </s-section>
+
+        <s-section heading="Store page and buyer login">
+          <s-stack gap="base">
+            <s-paragraph color="subdued">
+              Buyers find you at {data.store.siteUrl}/stores/{data.store.slug} (marketplace) or your own link {data.store.siteUrl}/s/{data.store.slug}.
+              AI apps (ChatGPT, Claude and others) connect to {data.store.mcpUrl}/mcp/store/{data.store.shopDomain}.
+              Buyers browse and check out as guests, or log in with their account at your store (it fills in their details at checkout and shows their orders). Store chat and Buy links work as before.
+            </s-paragraph>
+            {data.store.buyerLogin.ready ? (
+              <s-banner tone="success">Buyer login is ready: your store offers customer account login.</s-banner>
+            ) : (
+              <s-banner tone="warning">Buyers cannot log in yet, so AI apps and your store page cannot take orders. {data.store.buyerLogin.problem}</s-banner>
+            )}
+            <s-text-field
+              name="slug"
+              label="Store address"
+              details="Lowercase letters, numbers and hyphens. Changing it breaks links you already shared."
+              defaultValue={data.store.slug}
+              {...(err("slug") ? { error: err("slug") } : {})}
+            />
+            <s-checkbox name="isListed" label="Show my store in the marketplace" details="Off: only your own link and direct connections find it." defaultChecked={data.store.isListed} />
+            <s-text-area
+              name="description"
+              label="Short description"
+              details="What you sell, in one or two sentences (marketplace and AI apps)."
+              defaultValue={data.store.description}
+              {...(err("description") ? { error: err("description") } : {})}
+            />
+            <s-text-field name="logoUrl" label="Logo image (https address)" defaultValue={data.store.logoUrl} {...(err("logoUrl") ? { error: err("logoUrl") } : {})} />
           </s-stack>
         </s-section>
 

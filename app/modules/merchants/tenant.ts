@@ -28,10 +28,22 @@ export const TENANT_MODELS = new Set([
   "WebhookEvent",
   "AuditLog",
   "BillingRecord",
+  "StoreCustomerAccount",
+  "CustomerSession",
+  "CustomerLoginRequest",
+  "StoreConnection",
+  "OAuthCode",
+  "OAuthToken",
 ]);
 
 /** Shared reference data: no merchant column, same for everyone. */
 export const GLOBAL_MODELS = new Set(["AiPlatform", "SubscriptionPlan"]);
+
+/**
+ * Platform tables that belong to no merchant: buyers (one buyer can have accounts at several stores) and AI apps.
+ * A merchant-scoped client refuses them; the customer and OAuth modules use systemDb and check the store themselves.
+ */
+export const PLATFORM_MODELS = new Set(["Customer", "OAuthClient"]);
 
 const WHERE_OPS = new Set([
   "findUnique",
@@ -96,6 +108,9 @@ export function scopeArgs(model: string, operation: string, args: Args, merchant
     return a;
   }
 
+  if (PLATFORM_MODELS.has(model)) {
+    throw new TenantScopeError(`${model} belongs to no merchant: use systemDb in the customer or OAuth module`);
+  }
   if (!TENANT_MODELS.has(model)) {
     throw new TenantScopeError(`${model} has no merchant column: read it through its parent instead`);
   }

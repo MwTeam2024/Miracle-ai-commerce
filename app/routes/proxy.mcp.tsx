@@ -17,5 +17,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (!limit.ok) return tooManyRequests(limit);
   const merchant = await loadMerchantByShop(session.shop);
   if (!merchant) return mcpUnavailable("This store does not use Miracle AI Commerce");
-  return handleMcp(request, { surface: "own_mcp", channel: "MCP", merchantId: merchant.id, ip });
+  // No buyer login on the store's domain: stores that ask for it are shopped through /mcp/store/<shop>.
+  return handleMcp(request, { surface: "own_mcp", channel: "MCP", merchantId: merchant.id, ip, buyerLogin: "none" });
 };

@@ -94,6 +94,12 @@ enum Channel {
   LINK
 }
 
+// How an order from an outside AI app reached the store (agentic/attribution.ts).
+enum AiOrderVia {
+  AGENTIC_CHECKOUT // placed inside the AI app (Shopify agentic storefronts); Order.app names the AI app
+  REFERRAL // the buyer came from the AI app to the online store and paid there
+}
+
 enum MessageRole {
   USER
   ASSISTANT
@@ -187,6 +193,40 @@ enum ActorType {
   SHOPIFY
 }
 
+// Buyer login (Shopify Customer Account API) and OAuth for AI apps (docs/07-customers-oauth.md)
+enum CustomerSessionKind {
+  WEB // our store pages (/stores/<slug>, /s/<slug>): cookie
+  OAUTH // behind an AI app's OAuth grant (MCP)
+}
+
+enum CustomerSessionStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+enum OAuthClientKind {
+  DYNAMIC // registered at /oauth/register (RFC 7591)
+  METADATA_DOCUMENT // client_id is an https URL to its metadata (CIMD)
+}
+
+enum AiClientPlatform {
+  CHATGPT
+  CLAUDE
+  GEMINI
+  OTHER
+}
+
+enum GrantStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum OAuthTokenKind {
+  ACCESS
+  REFRESH
+}
+
 enum BillingStatus {
   PENDING
   ACTIVE
@@ -210,6 +250,10 @@ model Merchant {
   timezone        String?
   shopifyPlan     String?
   isDevStore      Boolean        @default(false) // development/sandbox store: COD test codes allowed
+  slug            String?        @unique // public address: /stores/<slug>, /s/<slug> (default: the myshopify handle)
+  isListed        Boolean        @default(true) // shown in the marketplace and in cross-store search
+  description     String? // short text for the marketplace (merchant's own words)
+  logoUrl         String? // https image URL for the marketplace
   status          MerchantStatus @default(INSTALLING)
   onboardingStep  String? // last finished onboarding step, for the dashboard
   installedAt     DateTime       @default(now())
@@ -238,6 +282,12 @@ model Merchant {
   auditLogs        AuditLog[]
   billingRecords   BillingRecord[]
   syncRuns         SyncRun[]
+  customerAccounts StoreCustomerAccount[]
+  customerSessions CustomerSession[]
+  loginRequests    CustomerLoginRequest[]
+  storeConnections StoreConnection[]
+  oauthCodes       OAuthCode[]
+  oauthTokens      OAuthToken[]
 
   @@map("merchants")
 }
@@ -270,30 +320,33 @@ model ShopifyCredential {
 }
 
 model MerchantSetting {
-  id                   String    @id @default(cuid())
-  merchantId           String    @unique
-  aiShoppingEnabled    Boolean   @default(true)
-  widgetEnabled        Boolean   @default(true)
-  mcpEnabled           Boolean   @default(true) // our MCP server / plugin may show this store
-  language             String    @default("en") // en | hinglish
-  codEnabled           Boolean   @default(false)
-  codMaxAmount         Decimal?  @db.Decimal(12, 2)
-  codOtpMode           String    @default("sms") // sms | test (test never on live stores)
-  codDeliveryCharge    Decimal?  @db.Decimal(12, 2) // shipping line added to COD draft orders
-  onlinePaymentEnabled Boolean   @default(true)
-  codVerifyEnabled     Boolean   @default(false) // ask buyers to confirm COD orders placed on the store's own checkout
-  codVerifyHours       Int       @default(24) // how long the confirmation link stays valid
-  codVerifyAutoCancel  Boolean   @default(false) // cancel the Shopify order when the buyer cancels or never confirms
-  excludedTags         String[] // products with these tags are never shown to AI
-  policies             Json? // [{type, title, url, summary}] from Shopify + merchant notes (get_store_policies)
-  policiesSyncedAt     DateTime?
-  assistantName        String    @default("Shopping assistant")
-  assistantNotes       String? // merchant's extra guidance for the assistant (tone, sizing help); max 1000 chars
-  messageRetentionDays Int       @default(30)
-  readiness            Json? // AI-readiness report (catalogue data, crawler access, structured data)
-  readinessCheckedAt   DateTime?
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  id                    String    @id @default(cuid())
+  merchantId            String    @unique
+  aiShoppingEnabled     Boolean   @default(true)
+  widgetEnabled         Boolean   @default(true)
+  mcpEnabled            Boolean   @default(true) // our MCP server / plugin may show this store
+  language              String    @default("en") // en | hinglish
+  codEnabled            Boolean   @default(false)
+  codMaxAmount          Decimal?  @db.Decimal(12, 2)
+  codOtpMode            String    @default("sms") // sms | test (test never on live stores)
+  codDeliveryCharge     Decimal?  @db.Decimal(12, 2) // shipping line added to COD draft orders
+  onlinePaymentEnabled  Boolean   @default(true)
+  codVerifyEnabled      Boolean   @default(false) // ask buyers to confirm COD orders placed on the store's own checkout
+  codVerifyHours        Int       @default(24) // how long the confirmation link stays valid
+  codVerifyAutoCancel   Boolean   @default(false) // cancel the Shopify order when the buyer cancels or never confirms
+  excludedTags          String[] // products with these tags are never shown to AI
+  policies              Json? // [{type, title, url, summary}] from Shopify + merchant notes (get_store_policies)
+  policiesSyncedAt      DateTime?
+  assistantName         String    @default("Shopping assistant")
+  assistantNotes        String? // merchant's extra guidance for the assistant (tone, sizing help); max 1000 chars
+  messageRetentionDays  Int       @default(30)
+  readiness             Json? // AI-readiness report (catalogue data, crawler access, structured data)
+  readinessCheckedAt    DateTime?
+  shipsToCountries      String[]  @default([]) // ISO codes from Shopify (shop.shipsToCountries), for AI channel countries
+  shopInfoCheckedAt     DateTime? // when shipsToCountries and the plan were last read
+  aiOrdersScannedAt     DateTime? // last scan of recent orders for AI attribution (AI visibility page)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
 
@@ -333,11 +386,20 @@ model Product {
   // Lower-case text of title, vendor, type, tags, category, options and variant titles (see catalog/normalize.ts).
   // Searched with ILIKE and trigram similarity (pg_trgm GIN index below).
   searchText       String        @default("")
+  // Shopify Catalog checks (agentic/catalog-rules.ts), worked out at every sync.
+  hiddenFromSearch Boolean       @default(false) // metafield seo.hidden
+  reviewRating     Decimal?      @db.Decimal(4, 2) // metafield reviews.rating (reviews apps)
+  reviewCount      Int? // metafield reviews.rating_count
+  aiEligible       Boolean? // can appear in Shopify's agentic storefronts; null: not checked yet
+  aiScore          Int? // 0-100 listing completeness (our estimate)
+  aiIssues         String[]      @default([]) // IssueId values
+  aiCheckedAt      DateTime?
 
   merchant Merchant         @relation(fields: [merchantId], references: [id], onDelete: Cascade)
   variants ProductVariant[]
 
   @@unique([merchantId, shopifyProductId])
+  @@index([merchantId, aiEligible, aiScore])
   @@index([merchantId, available, excluded])
   @@index([merchantId, minPrice])
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "products_search_text_trgm")
@@ -546,6 +608,7 @@ model Cart {
   id                String     @id @default(cuid())
   merchantId        String
   commerceSessionId String?
+  customerId        String? // logged-in buyer (only they may use the cart)
   shopifyCartId     String?    @unique // Storefront API cart gid (with its key)
   checkoutUrl       String?
   status            CartStatus @default(OPEN)
@@ -561,10 +624,12 @@ model Cart {
 
   merchant        Merchant         @relation(fields: [merchantId], references: [id], onDelete: Cascade)
   commerceSession CommerceSession? @relation(fields: [commerceSessionId], references: [id], onDelete: SetNull)
+  customer        Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
   items           CartItem[]
   checkouts       Checkout[]
 
   @@index([merchantId, status])
+  @@index([customerId])
   @@map("carts")
 }
 
@@ -594,6 +659,7 @@ model Checkout {
   merchantId          String
   commerceSessionId   String?
   cartId              String?
+  customerId          String? // logged-in buyer (only they may use the checkout)
   mode                CheckoutMode
   status              CheckoutStatus      @default(CREATED)
   platformKey         String? // surface that created it (own_widget, own_mcp, api, ...)
@@ -623,10 +689,12 @@ model Checkout {
   merchant        Merchant             @relation(fields: [merchantId], references: [id], onDelete: Cascade)
   commerceSession CommerceSession?     @relation(fields: [commerceSessionId], references: [id], onDelete: SetNull)
   cart            Cart?                @relation(fields: [cartId], references: [id], onDelete: SetNull)
+  customer        Customer?            @relation(fields: [customerId], references: [id], onDelete: SetNull)
   orders          Order[]
   payments        PaymentTransaction[]
 
   @@index([merchantId, status])
+  @@index([customerId])
   @@index([merchantId, buyerPhoneHash, createdAt])
   @@map("checkouts")
 }
@@ -677,6 +745,9 @@ model Order {
   shopifyUpdatedAt  DateTime?
   buyerPhoneHash    String? // for "where is my order" lookups; never the raw value
   buyerEmailHash    String?
+  // Orders from outside AI apps (not through our surfaces): which app and how. Null on our own orders.
+  aiSource          String? // agentic/attribution.ts AI_SOURCES key: chatgpt, copilot, gemini, perplexity...
+  aiVia             AiOrderVia?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -686,6 +757,7 @@ model Order {
   payments PaymentTransaction[]
 
   @@unique([merchantId, shopifyOrderId])
+  @@index([merchantId, aiSource, createdAt])
   @@index([merchantId, createdAt])
   @@index([merchantId, name])
   @@map("orders")
@@ -712,6 +784,199 @@ model PaymentTransaction {
 
   @@index([merchantId, status])
   @@map("payment_transactions")
+}
+
+// ============================================================ buyers and OAuth (docs/07-customers-oauth.md)
+//
+// Three separate logins, never mixed:
+//   merchant  -> Shopify app OAuth (ShopifyCredential)
+//   buyer     -> the store's Shopify customer account (Customer Account API, PKCE): StoreCustomerAccount + CustomerSession
+//   AI app    -> our OAuth server (/oauth/*): OAuthClient, OAuthCode, OAuthToken; one StoreConnection per buyer, store and app
+// Our tokens never contain Shopify tokens. Shopify buyer tokens are stored encrypted in CustomerSession.
+
+// A buyer. One is made at the first login to a store; the same email at two stores is NOT merged automatically.
+// A second store is added to the same buyer only when they log in to it from a browser where they are already logged in.
+model Customer {
+  id          String    @id @default(cuid())
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  lastLoginAt DateTime?
+
+  accounts    StoreCustomerAccount[]
+  sessions    CustomerSession[]
+  connections StoreConnection[]
+  carts       Cart[]
+  checkouts   Checkout[]
+
+  @@map("customers")
+}
+
+// The buyer's Shopify customer account at one store. Personal data is encrypted; the email hash serves customers/redact.
+model StoreCustomerAccount {
+  id                 String    @id @default(cuid())
+  merchantId         String
+  customerId         String
+  shopifyCustomerGid String // gid://shopify/Customer/123
+  emailEnc           String?
+  emailHash          String?
+  nameEnc            String?
+  lastLoginAt        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  merchant Merchant          @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  customer Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  sessions CustomerSession[]
+
+  @@unique([merchantId, shopifyCustomerGid])
+  @@unique([merchantId, customerId])
+  @@index([customerId])
+  @@map("store_customer_accounts")
+}
+
+// A logged-in buyer at one store (sessions are never shared between stores).
+// WEB: found by the browser cookie (hash). OAUTH: linked from the AI app's tokens.
+model CustomerSession {
+  id                    String                @id @default(cuid())
+  merchantId            String
+  customerId            String
+  accountId             String
+  kind                  CustomerSessionKind
+  browserKeyHash        String? // WEB: hash of the cookie value
+  shopifyTokenEnc       String? // Customer Account API access token, encrypted (Shopify gives app clients no refresh token)
+  shopifyTokenExpiresAt DateTime?
+  status                CustomerSessionStatus @default(ACTIVE)
+  expiresAt             DateTime
+  lastUsedAt            DateTime?
+  createdAt             DateTime              @default(now())
+
+  merchant Merchant             @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  customer Customer             @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  account  StoreCustomerAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([browserKeyHash, merchantId])
+  @@index([customerId, merchantId])
+  @@index([expiresAt])
+  @@map("customer_sessions")
+}
+
+// A buyer login in progress: from our page or /oauth/authorize to the store's login and back to our callback.
+model CustomerLoginRequest {
+  id                 String              @id @default(cuid())
+  merchantId         String
+  stateHash          String              @unique // hash of the state sent to Shopify
+  purpose            CustomerSessionKind
+  browserKeyHash     String // the browser that started the login must be the one that comes back
+  shopifyVerifierEnc String // our PKCE verifier for the store's login, encrypted
+  shopifyNonce       String
+  // purpose OAUTH: the AI app's request, checked before the buyer left
+  clientId           String?
+  redirectUri        String?
+  clientState        String?
+  codeChallenge      String?
+  scopes             String[]
+  resource           String?
+  // purpose WEB
+  returnTo           String? // our page to go back to (path only)
+  linkCustomerId     String? // buyer already logged in at another store in this browser
+  expiresAt          DateTime
+  consumedAt         DateTime?
+  createdAt          DateTime            @default(now())
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("customer_login_requests")
+}
+
+// An AI app (ChatGPT, Claude, Gemini, any MCP client). Public clients with PKCE; no client secrets.
+model OAuthClient {
+  id                String           @id @default(cuid())
+  clientId          String           @unique // random (DYNAMIC) or the metadata document URL (METADATA_DOCUMENT)
+  kind              OAuthClientKind
+  name              String
+  platform          AiClientPlatform @default(OTHER)
+  redirectUris      String[]
+  clientUri         String?
+  logoUri           String?
+  metadataFetchedAt DateTime?
+  lastUsedAt        DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@map("oauth_clients")
+}
+
+// The buyer's consent: this AI app may shop at this store for them, with these scopes.
+model StoreConnection {
+  id         String      @id @default(cuid())
+  merchantId String
+  customerId String
+  clientId   String // OAuthClient.clientId
+  status     GrantStatus @default(ACTIVE)
+  scopes     String[]
+  revokedAt  DateTime?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  merchant Merchant     @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  customer Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  codes    OAuthCode[]
+  tokens   OAuthToken[]
+
+  @@unique([customerId, merchantId, clientId])
+  @@index([merchantId, status])
+  @@map("store_connections")
+}
+
+// Authorization codes (one use, 5 minutes). Only the hash is stored.
+model OAuthCode {
+  id            String    @id @default(cuid())
+  merchantId    String
+  codeHash      String    @unique
+  connectionId  String
+  sessionId     String // CustomerSession
+  clientId      String
+  redirectUri   String
+  codeChallenge String // S256
+  scopes        String[]
+  resource      String
+  expiresAt     DateTime
+  consumedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  merchant   Merchant        @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  connection StoreConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("oauth_codes")
+}
+
+// Access tokens (1 hour) and refresh tokens (30 days, a new one on every use). Only hashes are stored.
+// familyId groups a login's refresh tokens: reusing an old refresh token revokes the whole family.
+model OAuthToken {
+  id           String         @id @default(cuid())
+  merchantId   String
+  tokenHash    String         @unique
+  kind         OAuthTokenKind
+  connectionId String
+  sessionId    String // CustomerSession
+  clientId     String
+  scopes       String[]
+  resource     String
+  familyId     String
+  expiresAt    DateTime
+  usedAt       DateTime? // refresh token exchanged for a new pair
+  revokedAt    DateTime?
+  createdAt    DateTime       @default(now())
+
+  merchant   Merchant        @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  connection StoreConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("oauth_tokens")
 }
 
 // ============================================================ logs and events

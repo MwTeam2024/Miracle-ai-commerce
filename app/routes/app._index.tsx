@@ -3,53 +3,24 @@ import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "re
 import { useFetcher, useLoaderData, useRevalidator } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { systemDb } from "../db.server";
 import { Badge, fmtDate, label, Stat } from "../components/ui";
-import { formatMoney } from "../modules/catalog/money";
 import { startFullSync } from "../modules/catalog/sync.server";
 import { auditMerchantAction, requireMerchant } from "../modules/dashboard/merchant.server";
+import { merchantMetrics } from "../modules/dashboard/metrics.server";
 import { log } from "../modules/observability/log.server";
 import { redisConnection } from "../modules/jobs/redis.server";
 import { storefrontCredentialId } from "../modules/shopify/session-storage.server";
 
 // Overview: what AI shopping did for this store in the last 30 days, and whether the connection is healthy.
 
-const DISCOVERY_TOOLS = ["search_products", "recommend_products", "get_product_details", "compare_products"];
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, merchant, db } = await requireMerchant(request);
   if (!merchant || !db) return { merchant: null };
 
-  const since = new Date(Date.now() - 30 * 24 * 3600 * 1000);
   const day = new Date(Date.now() - 24 * 3600 * 1000);
-  const live = { deletedAt: null };
-  const [
-    products,
-    shown,
-    discovery,
-    impressionRows,
-    carts,
-    checkouts,
-    orders,
-    revenue,
-    byChannel,
-    offline,
-    storefront,
-    lastSync,
-    hooks,
-    connections,
-  ] = await Promise.all([
-    db.product.count({ where: live }),
-    db.product.count({ where: { ...live, available: true, excluded: false, publishedOnline: true, status: "ACTIVE" } }),
-    db.agentAction.count({ where: { toolName: { in: DISCOVERY_TOOLS }, status: "OK", createdAt: { gte: since } } }),
-    systemDb.$queryRaw<{ n: bigint | null }[]>`
-      SELECT coalesce(sum((output->>'impressions')::int), 0)::bigint AS n FROM "agent_actions"
-      WHERE "merchantId" = ${merchant.id} AND "createdAt" >= ${since} AND output->>'impressions' IS NOT NULL`,
-    db.cart.count({ where: { createdAt: { gte: since } } }),
-    db.checkout.count({ where: { createdAt: { gte: since } } }),
-    db.order.count({ where: { createdAt: { gte: since }, cancelledAt: null } }),
-    db.order.aggregate({ where: { createdAt: { gte: since }, cancelledAt: null }, _sum: { totalPrice: true, refundedAmount: true } }),
-    db.order.groupBy({ by: ["channel"], where: { createdAt: { gte: since }, cancelledAt: null }, _count: { _all: true } }),
+  const [m, offline, storefront, lastSync, hooks, connections] = await Promise.all([
+    merchantMetrics(merchant),
     db.shopifyCredential.findFirst({ where: { kind: "OFFLINE_SESSION" }, select: { scope: true, expires: true, updatedAt: true } }),
     db.shopifyCredential.findFirst({ where: { id: storefrontCredentialId(session.shop) }, select: { id: true } }),
     db.syncRun.findFirst({ where: { kind: "FULL" }, orderBy: { startedAt: "desc" }, select: { status: true, startedAt: true, finishedAt: true, error: true } }),
@@ -60,9 +31,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }),
   ]);
 
-  const currency = merchant.currency ?? "USD";
-  const gross = Number(revenue._sum.totalPrice ?? 0);
-  const refunded = Number(revenue._sum.refundedAmount ?? 0);
 
   return {
     merchant: {
@@ -74,15 +42,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       aiOn: Boolean(merchant.settings?.aiShoppingEnabled),
     },
     metrics: {
-      products,
-      shown,
-      discovery,
-      impressions: Number(impressionRows[0]?.n ?? 0),
-      carts,
-      checkouts,
-      orders,
-      revenueText: formatMoney(gross - refunded, currency),
-      byChannel: byChannel.map((c) => ({ channel: c.channel ?? "UNKNOWN", count: c._count._all })),
+      products: m.products,
+      shown: m.shown,
+      discovery: m.discovery,
+      impressions: m.impressions,
+      carts: m.carts,
+      checkouts: m.checkouts,
+      orders: m.orders,
+      revenueText: m.revenueText,
+      byChannel: m.byChannel,
     },
     health: {
       oauth: offline ? { scope: offline.scope ?? "", expires: offline.expires?.toISOString() ?? null } : null,

@@ -11,9 +11,59 @@ const bool = (fallback: boolean) =>
     .optional()
     .transform((v) => (v === undefined || v === "" ? fallback : v === "true" || v === "1"));
 
+/** An optional public origin such as https://mcp.example.com (no path). Empty: SHOPIFY_APP_URL. */
+const origin = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    if (!v) return "";
+    try {
+      const u = new URL(v);
+      if ((u.protocol === "https:" || u.protocol === "http:") && u.pathname.replace(/\/+$/, "") === "" && !u.search && !u.hash) return u.origin;
+    } catch {
+      // reported below
+    }
+    ctx.addIssue({ code: "custom", message: "must be an origin such as https://mcp.example.com" });
+    return z.NEVER;
+  });
+
+export const CUSTOMER_CALLBACK_PATH = "/api/commerce/customer/callback";
+
+/**
+ * The cookie domain our hosts share (their common parent, e.g. example.com for app.example.com and
+ * auth.example.com), or null when they are one host (then the cookie stays on that host).
+ * Throws when they cannot share a cookie (different domains, IP addresses).
+ */
+export function sharedCookieDomain(urls: string[]): string | null {
+  const hosts = [...new Set(urls.filter(Boolean).map((u) => new URL(u).hostname.toLowerCase()))];
+  if (hosts.length <= 1) return null;
+  if (hosts.some((h) => !h.includes(".") || /^[\d.]+$/.test(h) || h.startsWith("["))) {
+    throw new Error(`these addresses cannot share a login cookie: ${hosts.join(", ")}`);
+  }
+  const split = hosts.map((h) => h.split(".").reverse());
+  const common: string[] = [];
+  for (let i = 0; split.every((labels) => i < labels.length && labels[i] === split[0][i]); i++) common.push(split[0][i]);
+  if (common.length < 2) throw new Error(`these addresses are not on one domain: ${hosts.join(", ")}`);
+  return common.reverse().join(".");
+}
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   SHOPIFY_APP_URL: z.string().optional(),
+
+  // ---- Public addresses (docs/06-deploy.md "Domains"). Each one empty = SHOPIFY_APP_URL (one domain for all).
+  // All of them must be on the same domain (subdomains are fine): the buyer's login cookie is shared between them.
+  OAUTH_ISSUER: origin, // AI app login (OAuth server): /oauth/*, /.well-known/oauth-authorization-server
+  MCP_SERVER_URL: origin, // MCP endpoints given to AI apps: /mcp, /mcp/store/<shop>
+  API_BASE_URL: origin, // /api/commerce/* (stores, products, buyer session)
+  // Where the store's Shopify customer login sends the buyer back. Empty: <OAUTH_ISSUER>/api/commerce/customer/callback.
+  // Must also be in the Shopify config: [customer_authentication] redirect_uris.
+  CUSTOMER_ACCOUNT_REDIRECT_URI: z
+    .string()
+    .optional()
+    .refine((v) => !v || /^https?:\/\/[^/?#]+\/api\/commerce\/customer\/callback$/.test(v), {
+      message: `must be https://<host>${CUSTOMER_CALLBACK_PATH}`,
+    }),
   DATABASE_URL: z.string().startsWith("postgres"),
   // "1:<base64 32 bytes>,2:<base64 32 bytes>": the highest version encrypts, every listed version decrypts.
   APP_ENCRYPTION_KEYS: z.string().min(10),
@@ -67,6 +117,13 @@ const schema = z.object({
   // ---- Monitoring
   SENTRY_DSN: z.string().optional(),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+}).superRefine((v, ctx) => {
+  // Pages that log a buyer in and the login callback must see the same cookie.
+  try {
+    sharedCookieDomain([v.SHOPIFY_APP_URL ?? "", v.OAUTH_ISSUER, v.API_BASE_URL, v.CUSTOMER_ACCOUNT_REDIRECT_URI ?? ""]);
+  } catch (err) {
+    ctx.addIssue({ code: "custom", path: ["OAUTH_ISSUER"], message: `SHOPIFY_APP_URL, OAUTH_ISSUER, API_BASE_URL and CUSTOMER_ACCOUNT_REDIRECT_URI: ${(err as Error).message}` });
+  }
 });
 
 export type Env = z.infer<typeof schema>;
@@ -77,7 +134,8 @@ export function env(): Env {
   if (!cached) {
     const parsed = schema.safeParse(process.env);
     if (!parsed.success) {
-      const names = parsed.error.issues.map((i) => i.path.join(".")).join(", ");
+      // Our own checks explain themselves (host names only, never a secret value).
+      const names = parsed.error.issues.map((i) => `${i.path.join(".")}${i.code === "custom" ? ` (${i.message})` : ""}`).join(", ");
       throw new Error(`Missing or invalid settings in .env: ${names}. See .env.example.`);
     }
     cached = parsed.data;
@@ -93,4 +151,26 @@ export function resetEnvForTests() {
 export function appUrl(): string {
   const url = env().SHOPIFY_APP_URL || process.env.SHOPIFY_APP_URL || "";
   return url.replace(/\/+$/, "");
+}
+
+// One app answers on every address; these say which address we give out for what (see the settings above).
+
+/** Main site: merchant dashboard, store list and store pages (SHOPIFY_APP_URL). */
+export const siteUrl = () => appUrl();
+/** OAuth server for AI apps (issuer). */
+export const authUrl = () => env().OAUTH_ISSUER || appUrl();
+/** MCP endpoints. */
+export const mcpUrl = () => env().MCP_SERVER_URL || appUrl();
+/** Commerce API. */
+export const apiUrl = () => env().API_BASE_URL || appUrl();
+/** The buyer's way back from the store's Shopify login. */
+export const customerRedirectUri = () => env().CUSTOMER_ACCOUNT_REDIRECT_URI || `${authUrl()}${CUSTOMER_CALLBACK_PATH}`;
+
+/** Origin of a URL, or "" when it is empty or not a URL. */
+export function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
 }

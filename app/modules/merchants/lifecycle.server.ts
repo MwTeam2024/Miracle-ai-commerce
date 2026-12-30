@@ -4,6 +4,15 @@ import { canonicalEmail, canonicalPhone } from "../security/identity";
 
 // Uninstall, scope changes and the GDPR topics.
 
+/** Ends every buyer login and AI app connection at the store (operations for one transaction). */
+export function revokeBuyerAccess(merchantId: string, now = new Date()) {
+  return [
+    systemDb.oAuthToken.updateMany({ where: { merchantId, revokedAt: null }, data: { revokedAt: now } }),
+    systemDb.storeConnection.updateMany({ where: { merchantId, status: "ACTIVE" }, data: { status: "REVOKED", revokedAt: now } }),
+    systemDb.customerSession.updateMany({ where: { merchantId, status: "ACTIVE" }, data: { status: "REVOKED", shopifyTokenEnc: null } }),
+  ];
+}
+
 /** app/uninstalled: switch every surface off now; data stays until shop/redact (Shopify sends it 48 hours later). */
 export async function uninstallMerchant(merchantId: string, shop: string) {
   const now = new Date();
@@ -14,6 +23,8 @@ export async function uninstallMerchant(merchantId: string, shop: string) {
     }),
     // Tokens are revoked by Shopify on uninstall; remove our copies.
     systemDb.shopifyCredential.deleteMany({ where: { merchantId } }),
+    // Buyer logins and AI app connections for this store end now (rows go with shop/redact).
+    ...revokeBuyerAccess(merchantId, now),
     systemDb.auditLog.create({
       data: { merchantId, actorType: "SHOPIFY", action: "merchant.uninstall", targetType: "shop", targetId: shop },
     }),
@@ -79,7 +90,13 @@ async function findBuyerRows(merchantId: string, payload: CustomerPayload, order
   const conversations = phoneHash
     ? await db.conversation.findMany({ where: { buyerRef: phoneHash }, select: { id: true } })
     : [];
-  return { db, orders, checkouts, conversations };
+  // The buyer's login account at this store (by Shopify customer id, or by email hash).
+  const gid = payload.customer?.id != null ? `gid://shopify/Customer/${payload.customer.id}` : null;
+  const accountWhere = [...(gid ? [{ shopifyCustomerGid: gid }] : []), ...(emailHash ? [{ emailHash }] : [])];
+  const accounts = accountWhere.length
+    ? await db.storeCustomerAccount.findMany({ where: { OR: accountWhere }, select: { id: true, customerId: true } })
+    : [];
+  return { db, orders, checkouts, conversations, accounts };
 }
 
 /**
@@ -99,6 +116,7 @@ export async function customersDataRequest(merchantId: string, payload: Customer
         orders: found.orders.length,
         checkouts: found.checkouts.length,
         conversations: found.conversations.length,
+        accounts: found.accounts.length,
       },
     },
   });
@@ -123,12 +141,20 @@ export async function customersRedact(merchantId: string, payload: CustomerPaylo
   if (found.conversations.length) {
     await db.conversation.deleteMany({ where: { id: { in: found.conversations.map((c) => c.id) } } });
   }
+  if (found.accounts.length) {
+    const customerIds = found.accounts.map((a) => a.customerId);
+    // Connections (with their codes and tokens) and the account (with its sessions) at this store.
+    await db.storeConnection.deleteMany({ where: { customerId: { in: customerIds } } });
+    await db.storeCustomerAccount.deleteMany({ where: { id: { in: found.accounts.map((a) => a.id) } } });
+    // A buyer with no account left anywhere is deleted (their carts and checkouts keep no link to them).
+    await systemDb.customer.deleteMany({ where: { id: { in: customerIds }, accounts: { none: {} } } });
+  }
   await db.auditLog.create({
     data: {
       merchantId,
       actorType: "SHOPIFY",
       action: "customer.redact",
-      metadata: { orders: found.orders.length, checkouts: found.checkouts.length, conversations: found.conversations.length },
+      metadata: { orders: found.orders.length, checkouts: found.checkouts.length, conversations: found.conversations.length, accounts: found.accounts.length },
     },
   });
 }

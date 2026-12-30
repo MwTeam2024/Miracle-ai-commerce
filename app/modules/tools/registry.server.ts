@@ -8,13 +8,14 @@ import { ShopifyApiError } from "../shopify/admin.server";
 import { StorefrontUnavailable } from "../shopify/storefront.server";
 import { CATALOG_TOOLS } from "./catalog-tools.server";
 import { COMMERCE_TOOLS } from "./commerce-tools.server";
+import { STORE_TOOLS } from "./store-tools.server";
 import type { ToolContext, ToolDef, ToolResult } from "./types";
 
 // The only way any AI surface reaches commerce data:
 //   validate input (zod) → rate limit → run (merchant scope is checked inside each tool) → log to agent_actions.
 // The model never sees tokens or Admin API data; tool outputs are built field by field.
 
-export const TOOLS: ToolDef[] = [...CATALOG_TOOLS, ...COMMERCE_TOOLS] as ToolDef[];
+export const TOOLS: ToolDef[] = [...STORE_TOOLS, ...CATALOG_TOOLS, ...COMMERCE_TOOLS] as ToolDef[];
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
 export function getTool(name: string): ToolDef | undefined {
@@ -35,6 +36,8 @@ export function toolList(filter?: (t: ToolDef) => boolean) {
     description: t.description,
     inputSchema: inputJsonSchema(t),
     write: t.write,
+    scope: t.scope,
+    buyerOnly: Boolean(t.buyerOnly),
   }));
 }
 
@@ -93,7 +96,7 @@ export async function executeTool(name: string, rawArgs: unknown, ctx: ToolConte
     return { ok: true, data: output };
   } catch (err) {
     if (isCommerceError(err)) {
-      const status = err.code === "DENIED" ? "DENIED" : err.code === "INVALID" ? "INVALID" : "ERROR";
+      const status = err.code === "DENIED" || err.code === "AUTH_REQUIRED" ? "DENIED" : err.code === "INVALID" ? "INVALID" : "ERROR";
       await record(tool, ctx, parsed.data, err.details ? redact(err.details) : null, status, err.code, started);
       return { ok: false, error: { code: err.code, message: err.publicMessage, hint: err.hint, details: err.details ? jsonSafe(err.details) : undefined } };
     }

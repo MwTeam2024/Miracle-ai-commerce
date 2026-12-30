@@ -1,5 +1,5 @@
 import type { Channel, ConnectionStatus, MerchantSetting, SubmissionStatus } from "@prisma/client";
-import { appUrl } from "../../env.server";
+import { mcpUrl } from "../../env.server";
 import type { SurfaceKey } from "../merchants/access.server";
 import type { UcpDiscovery } from "../protocols/ucp/client.server";
 import { executeTool } from "../tools/registry.server";
@@ -161,7 +161,7 @@ const ownMcp: PlatformConnector = {
     if (!input.enabledByMerchant || !s.aiShoppingEnabled || !s.mcpEnabled) {
       return result("DISABLED", "Outside AI assistants are switched off in Settings.", [], "own_mcp");
     }
-    const url = `${appUrl()}/mcp/store/${input.merchant.shopDomain}`;
+    const url = `${mcpUrl()}/mcp/store/${input.merchant.shopDomain}`;
     const steps = [
       catalogueStep(input),
       step("endpoint", "Store MCP address", `AI agents and assistants that support MCP connectors can shop your store at ${url}.`, true, url),
@@ -326,7 +326,7 @@ const claude: PlatformConnector = {
     if (!input.enabledByMerchant) return result("DISABLED", "Hidden by you.", [], "claude");
     const steps = [
       listingStep(input, "claude", "Claude connector"),
-      step("custom_connector", "Buyers can add the connector themselves", `Claude users can add ${appUrl()}/mcp as a custom connector today.`, true),
+      step("custom_connector", "Buyers can add the connector themselves", `Claude users can add ${mcpUrl()}/mcp/secure as a custom connector today.`, true),
       crawlerStep(input, "claude"),
       passwordStep(input),
     ];

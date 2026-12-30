@@ -34,6 +34,11 @@ describe("in-chat cards (MCP Apps)", () => {
       expect(meta["openai/outputTemplate"]).toBe(WIDGET_URI);
       expect(meta["openai/toolInvocation/invoking"].length).toBeLessThanOrEqual(64);
     }
+    // Only confirm_checkout may be called by the card itself (the Cash on Delivery code box).
+    const confirm = (byName.get("confirm_checkout") as any)._meta;
+    expect(confirm.ui.visibility).toEqual(["model", "app"]);
+    expect(confirm["openai/widgetAccessible"]).toBe(true);
+    expect((byName.get("create_checkout") as any)._meta["openai/widgetAccessible"]).toBeUndefined();
     // Tools without a card carry no UI link.
     expect((byName.get("get_store_policies") as any)._meta).toBeUndefined();
     expect(toolUiMeta("cancel_checkout")).toBeUndefined();

@@ -10,7 +10,8 @@ import { codAvailableFor, codeHash, codeMatches, codOtpPrompt, deliverCode, newC
 import { decrypt, encrypt, hashIdentifier } from "../security/crypto.server";
 import { randomId } from "../security/identity";
 import { toGid } from "../shopify/gid";
-import { getCart, loadCart, tagCartForCheckout } from "./cart.server";
+import { buyerShopifyToken } from "../customers/customer-login.server";
+import { getCart, loadCart, setCartBuyer, tagCartForCheckout } from "./cart.server";
 import { CommerceError } from "./errors";
 import { checkIndianAddress, type CodDetailsInput, type IndianAddress } from "./india";
 import { recordOrderFromCheckout } from "./orders.server";
@@ -128,12 +129,14 @@ export type CreateCheckoutInput = {
   idempotencyKey?: string;
   cod?: CodDetailsInput;
   commerceSessionId?: string | null;
+  /** Logged-in buyer (MCP token or our store page): the checkout is theirs, and Shopify's checkout logs them in. */
+  customer?: { customerId: string; sessionId: string } | null;
 };
 
 export async function createCheckout(input: CreateCheckoutInput): Promise<CheckoutView> {
   const cart = await loadCart(input.cartId, input.ctx.merchantId);
   if (cart.status === "CONVERTED") throw new CommerceError("INVALID", "This cart was already ordered.", "call create_cart for a new order");
-  if (!cart.items.length) throw new CommerceError("INVALID", "The cart is empty.");
+  if (!cart.items.some((i) => i.quantity > 0)) throw new CommerceError("INVALID", "The cart is empty.", "add items with create_cart or update_cart first");
   const merchant = await loadMerchant(cart.merchantId);
   const settings = merchant?.settings;
   if (!merchant || !settings) throw new CommerceError("UNAVAILABLE", "This store is not available.");
@@ -200,6 +203,11 @@ type LoadedCart = Awaited<ReturnType<typeof loadCart>>;
 async function createOnline(input: CreateCheckoutInput, cart: LoadedCart, key: string): Promise<CheckoutView> {
   const db = forMerchant(cart.merchantId);
   const id = randomId("chk");
+  // Logged-in buyer: Shopify's checkout opens logged in to their account at the store (saved addresses).
+  if (input.customer) {
+    const token = await buyerShopifyToken(input.customer.sessionId);
+    if (token) await setCartBuyer(cart, token);
+  }
   const sfCart = await tagCartForCheckout(cart, id);
   const total = sfCart.cost.totalAmount.amount;
   const checkout = await db.checkout.create({
@@ -207,6 +215,7 @@ async function createOnline(input: CreateCheckoutInput, cart: LoadedCart, key: s
       id,
       merchantId: cart.merchantId,
       cartId: cart.id,
+      customerId: input.customer?.customerId ?? null,
       commerceSessionId: input.commerceSessionId ?? cart.commerceSessionId,
       mode: "SHOPIFY_CHECKOUT",
       status: "HANDED_OFF",
@@ -256,6 +265,7 @@ async function createPaymentLink(input: CreateCheckoutInput, cart: LoadedCart, k
       id,
       merchantId: cart.merchantId,
       cartId: cart.id,
+      customerId: input.customer?.customerId ?? null,
       commerceSessionId: input.commerceSessionId ?? cart.commerceSessionId,
       mode: "PAYMENT_LINK",
       status: "HANDED_OFF",
@@ -338,6 +348,7 @@ async function createCod(
       id,
       merchantId: cart.merchantId,
       cartId: cart.id,
+      customerId: input.customer?.customerId ?? null,
       commerceSessionId: input.commerceSessionId ?? cart.commerceSessionId,
       mode: "COD_DRAFT_ORDER",
       status: "AWAITING_CONFIRMATION",

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { GLOBAL_MODELS, TENANT_MODELS, TenantScopeError, scopeArgs } from "../app/modules/merchants/tenant";
+import { GLOBAL_MODELS, PLATFORM_MODELS, TENANT_MODELS, TenantScopeError, scopeArgs } from "../app/modules/merchants/tenant";
 
 // Tenant isolation: forMerchant(id) runs every query through scopeArgs().
 
@@ -77,11 +77,18 @@ describe("TENANT_MODELS matches prisma/schema.prisma", () => {
 
   it("knows every model", () => {
     // Message rows are read through their conversation (which carries the merchant).
-    const known = new Set([...TENANT_MODELS, ...GLOBAL_MODELS, "Merchant", "Message"]);
+    const known = new Set([...TENANT_MODELS, ...GLOBAL_MODELS, ...PLATFORM_MODELS, "Merchant", "Message"]);
     expect([...models.keys()].filter((m) => !known.has(m))).toEqual([]);
   });
 
   it("shared models have no merchant column", () => {
     for (const g of GLOBAL_MODELS) expect(hasMerchantColumn(models.get(g))).toBe(false);
+    for (const g of PLATFORM_MODELS) expect(hasMerchantColumn(models.get(g))).toBe(false);
+  });
+
+  it("refuses platform tables (buyers, AI apps) on a merchant-scoped client", () => {
+    expect(() => scopeArgs("Customer", "findMany", {}, A)).toThrow(/belongs to no merchant/);
+    expect(() => scopeArgs("OAuthClient", "findUnique", { where: { clientId: "x" } }, A)).toThrow(/belongs to no merchant/);
+    expect(scopeArgs("OAuthToken", "findMany", { where: { kind: "ACCESS" } }, A)).toEqual({ where: { kind: "ACCESS", merchantId: A } });
   });
 });

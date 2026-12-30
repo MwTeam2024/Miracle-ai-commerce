@@ -1,5 +1,6 @@
 import type { Prisma, SubmissionStatus } from "@prisma/client";
 import { forMerchant, systemDb } from "../../db.server";
+import { refreshShopInfo } from "../agentic/visibility.server";
 import { adminFor, loadMerchant } from "../merchants/access.server";
 import { log } from "../observability/log.server";
 import { discoverUcp } from "../protocols/ucp/client.server";
@@ -52,6 +53,8 @@ export async function runConnectorChecks(merchantId: string, opts: { admin?: Adm
   } catch (err) {
     log.warn("readiness check failed", { merchantId, error: String(err) });
   }
+  // Plan and the countries the store ships to, for the AI visibility page (AI channels need certain countries).
+  if (admin) await refreshShopInfo(merchantId, admin);
   const appEmbed: EmbedStatus = admin ? await appEmbedStatus(admin) : { enabled: null, theme: null, error: "No Admin API access" };
   const ucp = await discoverUcp(merchant.shopDomain).catch(() => null);
   const listings = await ourListings();

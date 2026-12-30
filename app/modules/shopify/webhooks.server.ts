@@ -33,6 +33,8 @@ const KEEP_PAYLOAD = new Set([
   "APP_SCOPES_UPDATE",
 ]);
 const ORDER_TOPICS = new Set(["ORDERS_CREATE", "ORDERS_UPDATED", "ORDERS_CANCELLED"]);
+/** Shopify fills in the buyer's visits (customerJourneySummary) a little after the order. */
+const ATTRIBUTION_DELAY_MS = 5 * 60 * 1000;
 const HANDLE_NOW = new Set(["CUSTOMERS_DATA_REQUEST", "CUSTOMERS_REDACT"]);
 
 /** What we store of a payload. Null: nothing (customer-data topics, uninstall, shop/redact). */
@@ -237,10 +239,17 @@ async function dispatch(
       if (!r?.id) return { status: "skipped", reason: "No order id in payload" };
       // Cash on Delivery from the store's own checkout: ask the buyer to confirm (cod-verify.server.ts).
       if (topic === "ORDERS_CREATE" && isCodGateway([r.gateway])) {
-        await enqueue("cod-verify", { merchantId, shopifyOrderId: String(r.id) }, { jobId: `cod-verify:${r.id}` });
+        await enqueue("cod-verify", { merchantId, shopifyOrderId: String(r.id) }, { jobId: `cod-verify-${r.id}` });
       }
       const out = await syncOrderFromWebhook(merchantId, r);
-      return out.status === "processed" ? { status: "processed" } : { status: "skipped", reason: out.reason };
+      if (out.status === "processed") return { status: "processed" };
+      // Nothing in the payload about an AI app: in a few minutes ask the Admin API for the app that created the
+      // order (agentic checkout) and the buyer's visits, once Shopify has processed them (agentic/ai-orders.server.ts).
+      if (topic === "ORDERS_CREATE" && out.checkAttribution) {
+        await enqueue("order-attribution", { merchantId, shopifyOrderId: String(r.id) }, { jobId: `order-attribution-${r.id}`, delayMs: ATTRIBUTION_DELAY_MS });
+        return { status: "processed" };
+      }
+      return { status: "skipped", reason: out.reason };
     }
     case "REFUNDS_CREATE": {
       const orderId = payload?.order_id;

@@ -16,6 +16,8 @@ export const CRAWLERS = [
   { agent: "Claude-SearchBot", platform: "claude", purpose: "Claude search results" },
   { agent: "Claude-User", platform: "claude", purpose: "pages Claude opens for a user" },
   { agent: "PerplexityBot", platform: "other", purpose: "Perplexity search results" },
+  { agent: "Perplexity-User", platform: "other", purpose: "pages Perplexity opens for a user" },
+  { agent: "Bingbot", platform: "other", purpose: "Bing search and Microsoft Copilot" },
 ] as const;
 
 export type ReadinessIssue = {

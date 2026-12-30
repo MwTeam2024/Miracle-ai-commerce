@@ -17,3 +17,7 @@ process.env.BILLING_REQUIRED = "false";
 process.env.SENTRY_DSN = "";
 process.env.LOG_LEVEL = "error";
 process.env.CLIENT_IP_HEADER = "x-real-ip";
+process.env.OAUTH_ISSUER = "";
+process.env.MCP_SERVER_URL = "";
+process.env.API_BASE_URL = "";
+process.env.CUSTOMER_ACCOUNT_REDIRECT_URI = "";

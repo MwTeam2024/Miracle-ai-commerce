@@ -7,7 +7,7 @@ import { appUrl } from "../../../env.server";
 // (create_cart, create_checkout, confirm_checkout) and the buyer sees each step in the conversation.
 
 /** Change the name (v2, v3...) when the page changes in a way old chats must not reuse: hosts cache by URI. */
-export const WIDGET_URI = "ui://miracle-commerce/shop-v1.html";
+export const WIDGET_URI = "ui://miracle-commerce/shop-v2.html";
 export const WIDGET_MIME = "text/html;profile=mcp-app";
 
 /** Product images of Shopify stores. Other image hosts are not allowed by the card's CSP (the image is hidden). */
@@ -27,13 +27,19 @@ const UI_TOOLS: Record<string, [invoking: string, invoked: string]> = {
   confirm_checkout: ["Placing the order…", "Order updated"],
 };
 
+// Tools the card itself calls. confirm_checkout: the Cash on Delivery code goes from the card to our server
+// without passing through the model (ChatGPT would not send the code itself, and the model never needs it).
+const CARD_CALLS = new Set(["confirm_checkout"]);
+
 /** _meta for tools/list: links the tool to the card (MCP Apps key plus ChatGPT's older alias). */
 export function toolUiMeta(name: string): Record<string, unknown> | undefined {
   const status = UI_TOOLS[name];
   if (!status) return undefined;
+  const cardCalls = CARD_CALLS.has(name);
   return {
-    ui: { resourceUri: WIDGET_URI },
+    ui: { resourceUri: WIDGET_URI, ...(cardCalls ? { visibility: ["model", "app"] } : {}) },
     "openai/outputTemplate": WIDGET_URI,
+    ...(cardCalls ? { "openai/widgetAccessible": true } : {}),
     "openai/toolInvocation/invoking": status[0],
     "openai/toolInvocation/invoked": status[1],
   };
@@ -203,6 +209,17 @@ p{margin:8px 0 0}
       .catch(function () { hint("Type this in the chat: " + text); });
   }
 
+  /** A tool call made by the card (the buyer's tap), not by the model. Resolves with the tool's structuredContent. */
+  function callTool(name, args) {
+    var o = window.openai;
+    var call = o && typeof o.callTool === "function" ? Promise.resolve(o.callTool(name, args)) : request("tools/call", { name: name, arguments: args });
+    return call.then(function (r) {
+      var data = r && (r.structuredContent || (r.result && r.result.structuredContent));
+      if (!data || typeof data !== "object") throw { code: "NO_RESULT" };
+      return data;
+    });
+  }
+
   function openLink(url) {
     var u = https(url);
     if (!u) return;
@@ -348,16 +365,40 @@ p{margin:8px 0 0}
       input.setAttribute("aria-label", "6-digit code");
       var place = el("button", "primary", "Place order");
       place.type = "submit";
+      var note = el("p", "muted");
+      var unlock = function () { place.disabled = false; input.disabled = false; input.value = ""; input.focus(); };
       form.onsubmit = function (e) {
         e.preventDefault();
         var code = input.value.replace(/\D/g, "");
         if (code.length !== 6) { input.focus(); return; }
         place.disabled = true; input.disabled = true;
-        say("My code is " + code + ". Please place the order (checkout " + k.checkout_id + ").");
+        note.className = "muted"; note.textContent = "Placing your order…"; resized();
+        // The code goes straight to the store's server; only the result is told to the chat.
+        callTool("confirm_checkout", { checkout_id: k.checkout_id, otp: code }).then(function (r) {
+          if (r.error) {
+            note.className = "err"; note.textContent = str(r.error);
+            if (r.code !== "OTP_LIMIT" && r.code !== "DENIED") unlock();
+            resized();
+            return;
+          }
+          show(r);
+          if (r.order && r.order.name) say("I entered the code in the card. Order " + clean(r.order.name) + " is placed (checkout " + k.checkout_id + ").");
+        }, function () {
+          // This host does not let the card call tools: the code goes to the chat instead.
+          note.textContent = "";
+          say("My code is " + code + ". Please place the order (checkout " + k.checkout_id + ").");
+        });
       };
-      add(panel, add(form, input, place));
-      add(panel, add(el("div", "actions"),
-        button("Send a new code", false, function () { say("Please send a new code for checkout " + k.checkout_id + "."); }),
+      add(panel, add(form, input, place), note);
+      var resend = button("Send a new code", false, function () {
+        callTool("confirm_checkout", { checkout_id: k.checkout_id, resend: true }).then(function (r) {
+          resend.disabled = false;
+          note.className = r.error ? "err" : "muted";
+          note.textContent = r.error ? str(r.error) : "A new code was sent.";
+          resized();
+        }, function () { say("Please send a new code for checkout " + k.checkout_id + "."); });
+      });
+      add(panel, add(el("div", "actions"), resend,
         button("Cancel", false, function () { say("Cancel checkout " + k.checkout_id + "."); })));
       return panel;
     }

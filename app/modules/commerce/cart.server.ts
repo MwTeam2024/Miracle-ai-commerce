@@ -5,6 +5,7 @@ import { formatMoney, toAmount } from "../catalog/money";
 import { gidToId, toGid } from "../shopify/gid";
 import { storefrontFor, type StorefrontClient } from "../shopify/storefront.server";
 import { randomId } from "../security/identity";
+import { log } from "../observability/log.server";
 import { CommerceError } from "./errors";
 
 // Carts live in Shopify (Storefront API); our row mirrors them for attribution and the dashboard.
@@ -49,6 +50,8 @@ const CART_DISCOUNTS = `${CART_FIELDS}
   mutation CartDiscountCodesUpdate($cartId: ID!, $codes: [String!]!) { cartDiscountCodesUpdate(cartId: $cartId, discountCodes: $codes) { ${PAYLOAD} } }`;
 const CART_ATTRIBUTES = `${CART_FIELDS}
   mutation CartAttributesUpdate($cartId: ID!, $attributes: [AttributeInput!]!) { cartAttributesUpdate(cartId: $cartId, attributes: $attributes) { ${PAYLOAD} } }`;
+const CART_BUYER = `${CART_FIELDS}
+  mutation CartBuyerIdentityUpdate($cartId: ID!, $buyerIdentity: CartBuyerIdentityInput!) { cartBuyerIdentityUpdate(cartId: $cartId, buyerIdentity: $buyerIdentity) { ${PAYLOAD} } }`;
 const CART_QUERY = `${CART_FIELDS}
   query CartGet($id: ID!) { cart(id: $id) { ...CartFields } }`;
 
@@ -233,6 +236,8 @@ export async function createCart(opts: {
   countryCode?: string | null;
   platformKey?: string;
   commerceSessionId?: string | null;
+  /** Logged-in buyer: only they may use the cart. */
+  customerId?: string | null;
   storefront?: StorefrontClient;
 }) {
   const lines = mergeLines(opts.lines).filter((l) => l.quantity > 0);
@@ -240,7 +245,22 @@ export async function createCart(opts: {
   const live = await checkAddable(opts.merchantId, lines.map((l) => l.variantId));
   const warnings = [...live.values()].filter((v) => v.priceChanged).map((v) => `The price of ${v.productTitle} changed to ${formatMoney(v.price, v.currency)}.`);
 
-  const merchant = await systemDb.merchant.findUniqueOrThrow({ where: { id: opts.merchantId }, select: { country: true, currency: true } });
+  const merchant = await systemDb.merchant.findUniqueOrThrow({
+    where: { id: opts.merchantId },
+    select: { name: true, country: true, currency: true, settings: { select: { shipsToCountries: true } } },
+  });
+  // A buyer in a country the store does not deliver to: say so (Shopify would only drop the items as "sold out").
+  // shipsToCountries is read from Shopify by the AI visibility checks; empty = not read yet, Shopify decides.
+  const buyerCountry = opts.countryCode?.toUpperCase() ?? null;
+  const shipsTo = merchant.settings?.shipsToCountries ?? [];
+  if (buyerCountry && shipsTo.length && !shipsTo.includes(buyerCountry)) {
+    throw new CommerceError(
+      "INVALID",
+      `${merchant.name} does not deliver to ${buyerCountry}.`,
+      `it delivers to: ${shipsTo.slice(0, 30).join(", ")}${shipsTo.length > 30 ? ", …" : ""}; ask for a delivery country this store serves, or search other stores`,
+      { reason: "country", delivers_to: shipsTo },
+    );
+  }
   const cartId = randomId("cart");
   const db = forMerchant(opts.merchantId);
   await db.cart.create({
@@ -248,6 +268,7 @@ export async function createCart(opts: {
       id: cartId,
       merchantId: opts.merchantId,
       commerceSessionId: opts.commerceSessionId ?? null,
+      customerId: opts.customerId ?? null,
       currency: merchant.currency ?? "USD",
       platformKey: opts.platformKey ?? null,
       buyerCountry: opts.countryCode ?? null,
@@ -273,7 +294,18 @@ export async function createCart(opts: {
     throw err;
   }
   const saved = await saveFromShopify(opts.merchantId, cartId, result.cart);
-  return cartView(saved, [...warnings, ...result.warnings]);
+  const view = await cartView(saved, [...warnings, ...result.warnings]);
+  // Shopify keeps lines it cannot sell (sold out, or not sold in the buyer's country) with quantity 0.
+  if (view.item_count === 0) {
+    await db.cart.update({ where: { id: cartId }, data: { status: "ABANDONED" } });
+    throw new CommerceError(
+      "OUT_OF_STOCK",
+      `None of these items can be bought${buyerCountry ? ` for delivery to ${buyerCountry}` : ""} right now.`,
+      "they are sold out, or not sold in that country; suggest other items or ask for another delivery country",
+      { warnings: view.warnings },
+    );
+  }
+  return view;
 }
 
 export async function loadCart(cartId: string, merchantId?: string) {
@@ -376,6 +408,25 @@ export async function applyDiscount(cartId: string, code: string, merchantId?: s
   const view = await cartView(saved, r.warnings);
   view.discount_codes = r.cart.discountCodes;
   return { view, applicable: Boolean(applied?.applicable) };
+}
+
+/**
+ * Logs the buyer in at the store's checkout: their Customer Account API token on the cart (shopify.dev, "checkout
+ * authentication"). Best effort: when the store refuses it, checkout still works and the buyer logs in there.
+ */
+export async function setCartBuyer(cart: Cart, customerAccessToken: string): Promise<boolean> {
+  try {
+    const sf = await storefrontFor(cart.merchantId);
+    const data = await sf.query<any>(CART_BUYER, {
+      cartId: cart.shopifyCartId,
+      buyerIdentity: { customerAccessToken, ...(cart.buyerCountry ? { countryCode: cart.buyerCountry } : {}) },
+    });
+    unwrap("cartBuyerIdentityUpdate", data.cartBuyerIdentityUpdate);
+    return true;
+  } catch (err) {
+    log.warn("cart buyer identity not set", { cart: cart.id, error: String(err).slice(0, 300) });
+    return false;
+  }
 }
 
 /** Adds checkout attribution to the Shopify cart (shown to nobody; copied to the order as a note attribute). */

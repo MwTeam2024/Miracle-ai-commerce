@@ -73,6 +73,54 @@ server {
 server { listen 80; server_name commerce.example.com; return 301 https://$host$request_uri; }
 ```
 
+This serves everything on one name. `/.well-known/*` must reach the app (the `location /` above does). For the
+plan's separate names see "Domains" below.
+
+### Domains
+
+One app answers every name; `.env` says which name it gives out for what. Leave the three optional settings empty
+to use one name for everything (as on Render today).
+
+| Name (plan) | Setting | Serves |
+|---|---|---|
+| `miracle-ai-commerce.com` | `SHOPIFY_APP_URL` | Merchant dashboard, Shopify app proxy, webhooks, `/stores`, `/s/<slug>`, AI page |
+| `api.miracle-ai-commerce.com` | `API_BASE_URL` | `/api/commerce/*`, `/api/merchant/*` |
+| `mcp.miracle-ai-commerce.com` | `MCP_SERVER_URL` | `/mcp`, `/mcp/store/<shop>` and their `/.well-known/oauth-protected-resource/*` |
+| `auth.miracle-ai-commerce.com` | `OAUTH_ISSUER` | `/oauth/*`, `/.well-known/oauth-authorization-server`, the buyer login callback |
+
+- All names must be subdomains of one domain: the buyer's login cookie is set for that domain
+  (`__Secure-mac_buyer; Domain=<domain>`), so the login page, the OAuth server and the API all see it. The app
+  refuses to start otherwise. A public-suffix domain such as `onrender.com` cannot share cookies: use your own.
+- The Shopify config needs the new callback:
+  `[customer_authentication] redirect_uris = ["https://auth.<domain>/api/commerce/customer/callback"]`, and the
+  app URLs on the main name.
+- Nginx: [deploy/nginx/](../deploy/nginx/) sends each name only its own paths (other paths answer 404).
+- `cdn.` (plan: "if needed") is not used: the app serves its own files.
+
+### Hostinger VPS
+
+The plan starts production on the existing Hostinger VPS. Same steps as "First install" above, with these files:
+
+1. DNS (Hostinger or Cloudflare): `A` records for the main name, `www`, `api`, `mcp` and `auth` to the VPS address.
+2. Nginx: copy `deploy/nginx/miracle-proxy.conf` to `/etc/nginx/snippets/` and `deploy/nginx/miracle-http.conf` to
+   `/etc/nginx/sites-available/` (link it into `sites-enabled`), `sudo mkdir -p /var/www/certbot`,
+   `sudo nginx -t && sudo systemctl reload nginx`.
+3. Certificate for all names: the `certbot certonly --webroot ...` line at the top of
+   `deploy/nginx/miracle-ai-commerce.conf`. Then copy that file to `sites-available`, link it, reload Nginx.
+   Renewal runs by itself (`certbot.timer`); so Nginx picks up the new certificate, add
+   `renew_hook = systemctl reload nginx` under `[renewalparams]` in
+   `/etc/letsencrypt/renewal/miracle-ai-commerce.com.conf`.
+4. `.env`: the four address settings from the table above. On a 1 vCPU server start one web process:
+   `WEB_INSTANCES=1 pm2 start ecosystem.config.cjs` (PM2 reads this from the shell, not from `.env`).
+5. Redis on the same server (the plan: cache and queues), `maxmemory-policy noeviction`, password on.
+6. Cloudflare in front (proxied): uncomment the `real_ip` lines in the Nginx file and list Cloudflare's ranges,
+   so rate limits see the buyer's address. Keep `CLIENT_IP_HEADER=x-real-ip`.
+7. Shopify: `shopify.app.production.toml` with the main name's URLs and the `auth.` callback (see below), then
+   `npm run deploy -- --config production`.
+
+The plan's note on size: a 1 vCPU / 4 GB VPS is for the first stores and testing. Move PostgreSQL and Redis to
+managed services or a bigger server before real traffic. Nothing has been installed on a VPS yet.
+
 Behind Cloudflare or a load balancer instead: set `CLIENT_IP_HEADER` to the header that service overwrites
 (`cf-connecting-ip` for Cloudflare), never to a header a client can send itself.
 
@@ -84,7 +132,9 @@ Do not use `npm run config:link` for this: it writes Shopify's template without 
 ```powershell
 Copy-Item shopify.app.miracle-ai-commerce.toml shopify.app.production.toml
 # shopify.app.production.toml: application_url = https://<your domain>,
-# redirect_urls = ["https://<your domain>/auth/callback"], [build] automatically_update_urls_on_dev = false
+# redirect_urls = ["https://<your domain>/auth/callback"], [build] automatically_update_urls_on_dev = false,
+# [customer_authentication] redirect_uris = ["https://auth.<your domain>/api/commerce/customer/callback"] (buyer
+# login; https://<your domain>/... when OAUTH_ISSUER is empty), scopes as in shopify.app.render.toml
 npm run deploy -- --config production
 ```
 

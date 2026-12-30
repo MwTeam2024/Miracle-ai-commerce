@@ -2,7 +2,9 @@
 
 For developers who connect an AI agent, a chat surface or a partner backend to the platform. Everything here is
 served by the one web app (`npm run dev` locally, `commerce-web` under PM2 in production). `APP` below is the app's
-public URL (`SHOPIFY_APP_URL`).
+public URL (`SHOPIFY_APP_URL`). With the plan's subdomains, MCP addresses are on `MCP_SERVER_URL`, `/oauth/*` on
+`OAUTH_ISSUER` and `/api/*` on `API_BASE_URL` ([07-customers-oauth.md](07-customers-oauth.md)); the app answers on
+all of them.
 
 All AI surfaces call the same commerce tools (`app/modules/tools/`). Each call is validated with zod, rate limited,
 checked against the merchant's settings and logged in `agent_actions` without personal data.
@@ -11,9 +13,25 @@ checked against the merchant's settings and logged in `agent_actions` without pe
 
 | Endpoint | Who calls it | Auth |
 |---|---|---|
-| `POST APP/mcp` | AI agents (ChatGPT app, Claude connector, any MCP client): all connected stores | None (public). Only merchants with "outside AI assistants" on are searched |
-| `POST APP/mcp/store/{shop}` | MCP client for one store. `{shop}` = `xyz.myshopify.com` or the store's own domain | None (public). 404 unknown store, 403 store has AI off |
-| `POST https://{store}/apps/miracle-commerce/mcp` | Same store MCP server on the store's own domain (Shopify app proxy) | Shopify app proxy signature |
+| `POST APP/mcp` | AI agents (ChatGPT app, Claude connector, any MCP client): all connected stores | Token optional. Browsing is public; cart, checkout, orders and profile need the buyer's login (`AUTH_REQUIRED` with an OAuth challenge). Only merchants with "outside AI assistants" on are searched; store search lists only listed stores |
+| `POST APP/mcp/store/{shop}` | MCP client for one store. `{shop}` = `xyz.myshopify.com` or the store's own domain | Same as `/mcp`. 404 unknown store, 403 store has AI off, 401 token for another store |
+| `POST APP/mcp/secure`, `POST APP/mcp/store/{shop}/secure` | MCP clients that log in when added (Claude, other OAuth clients) | `Authorization: Bearer <token>` required: 401 with `WWW-Authenticate` without it |
+| `GET APP/.well-known/oauth-protected-resource/{mcp path}` | MCP clients: which server issues tokens for that address (RFC 9728) | None |
+| `GET APP/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` | MCP clients: OAuth server metadata (RFC 8414) | None |
+| `POST APP/oauth/register` | AI apps without a metadata document: dynamic registration, public clients only | None; 300 per IP per hour |
+| `GET/POST APP/oauth/authorize` | The buyer's browser: store choice, consent, then the store's Shopify login | Origin check on `POST` |
+| `POST APP/oauth/token` | AI apps: `authorization_code` (PKCE S256) and `refresh_token` grants | `client_id` (public client) |
+| `POST APP/oauth/revoke` | AI apps: end a login (RFC 7009) | `client_id` |
+| `GET APP/api/commerce/customer/callback` | Shopify, after the buyer's store login | Login `state` + browser cookie |
+| `GET APP/stores`, `GET APP/stores/{slug}`, `GET APP/s/{slug}` | Buyers: store list, store page, the merchant's own link | None; buyer cookie for "Logged in as" |
+| `GET APP/stores/{slug}/login`, `POST APP/stores/{slug}/logout`, `POST APP/stores/{slug}/buy` | Buyers on our store pages | Buy: same origin; login first at stores that require it |
+| `GET APP/api/commerce/stores` (`?q=`, `?limit=`, `?offset=`), `GET APP/api/commerce/stores/{slug}` | Any site or app: listed stores, one store | None (CORS `*`), rate limited per IP |
+| `GET APP/api/commerce/stores/{slug}/products` (`?q=`, `?page=`, `?limit=`), `.../products/{id}` | Same: a store's products in stock | None (CORS `*`), rate limited per IP |
+| `POST APP/api/commerce/stores/{slug}/auth/start` (`{"return": "/path"}`) | Our own pages: start the buyer's store login, answers `{ url }` | Our site only |
+| `POST APP/api/commerce/stores/{slug}/connect` | Our own pages: the logged-in buyer connects the store (store connection with the shopping scopes); answers the store and its MCP address | Buyer cookie, our site only; `401` before login |
+| `GET APP/api/commerce/customer/me?store={slug}`, `POST APP/api/commerce/customer/logout[?store={slug}]` | Our own pages: who is logged in at a store, log out | Buyer cookie, our site only |
+| `GET APP/api/merchant/stores`, `GET/DELETE APP/api/merchant/stores/{id}`, `POST .../settings`, `POST .../enable`, `POST .../disable`, `GET APP/api/merchant/analytics` | Merchant dashboard or the merchant's tools: own store, switches, disconnect, numbers ([07](07-customers-oauth.md#merchant-api)) | `Authorization: Bearer <Shopify session token>` |
+| `POST https://{store}/apps/miracle-commerce/mcp` | Same store MCP server on the store's own domain (Shopify app proxy) | Shopify app proxy signature. Browsing only: no login is possible here, so buyer steps answer `DENIED` |
 | `GET/POST https://{store}/apps/miracle-commerce/chat` | Our chat widget (theme app embed) | Shopify app proxy signature |
 | `GET APP/ai/{shop}` (`?page=N`) | Any AI assistant that reads a link (ChatGPT, Gemini, Claude...), no plugin: products, prices, a Buy link per variant | None (public, noindex). Same switches as MCP |
 | `GET APP/ai/{shop}/llms.txt` | Same page as plain text (Markdown) | Same |
@@ -33,6 +51,9 @@ checked against the merchant's settings and logged in `agent_actions` without pe
 
 | Tool | Type | Inputs | Notes |
 |---|---|---|---|
+| `search_stores` | read | `query`, `limit` | Listed stores that are on; page and MCP addresses, whether login is required |
+| `get_store` | read | `store*` (page name or domain) | One store, also unlisted ones |
+| `get_customer_profile` | read | none | The logged-in buyer's name and email at the token's store. Only on the OAuth addresses with a token |
 | `search_products` | read | `query*`, `min_price`, `max_price`, `brand`, `product_type`, `color`, `size`, `store`, `include_out_of_stock`, `limit` | English, Hindi words and Hinglish (`"2000 ke andar kala joota"`). Up to 3 variants per product |
 | `get_product_details` | read | `product_id*` | Description, options, all variants, images |
 | `get_product_variants` | read | `product_id*`, `options` (e.g. `{"Size":"9"}`), `only_available` | Returns `variant_id` for carts |
@@ -51,7 +72,8 @@ checked against the merchant's settings and logged in `agent_actions` without pe
 | `track_order` | read | `checkout_id`, or `order_name` + `phone` or `email`, `store` | Only orders placed through our surfaces |
 | `retrieve_order_details` | read | Same as `track_order` | Items, totals, refunds, tracking |
 
-`GET /api/v1/tools` and MCP `tools/list` return the full JSON Schema of every tool.
+`GET /api/v1/tools` and MCP `tools/list` return the full JSON Schema of every tool, and each tool's OAuth scope.
+Which scope each tool needs, and when a buyer must log in: [07-customers-oauth.md](07-customers-oauth.md).
 
 ### Checkout (spec section 9)
 
@@ -76,9 +98,10 @@ buyer; `hint` tells an agent what to send instead.
 | Code | Meaning | REST status |
 |---|---|---|
 | `INVALID_INPUT` | Input failed the schema (`hint` lists the fields) | 400 |
-| `INVALID` | Input is valid JSON but not acceptable (bad address, bad discount code) | 400 |
+| `INVALID` | Input is valid JSON but not acceptable (bad address, bad discount code, a delivery country the store does not serve: `details.reason: "country"`, `details.delivers_to`) | 400 |
 | `NOT_FOUND` | Product, cart, checkout or order not found (or not visible to this surface) | 404 |
 | `DENIED` | Store switched this surface off, or the item belongs to another store | 403 |
+| `AUTH_REQUIRED` | MCP only: this needs the buyer's login at the store (orders not from this conversation, the profile, or a logged-in buyer's cart without their token), or the token lacks the scope (`details.reason`: `login`, `scope`, `other_store`). Carts and checkout work as a guest | — |
 | `OUT_OF_STOCK`, `PRICE_CHANGED`, `LIMIT`, `EXPIRED` | Cart or checkout no longer valid as asked | 400 |
 | `PAYMENT_OFF`, `NEEDS_CONFIRMATION` | Payment method off for this store, or `buyer_confirmed` missing | 400 |
 | `OTP_WRONG`, `OTP_EXPIRED`, `OTP_LIMIT`, `CANNOT_CANCEL` | COD code and cancel states | 400 |
@@ -101,6 +124,11 @@ buyer; `hint` tells an agent what to send instead.
 - Other JSON-RPC errors: `-32700` parse error (400), `-32600` invalid request or body too large (413),
   `-32601` unknown method, `-32001` store not available (404 or 403 on `/mcp/store/{shop}`).
 - Tool hints: `readOnlyHint` for read tools, `destructiveHint` on `cancel_checkout`.
+- Login: each tool lists `securitySchemes` (`noauth` and/or `oauth2` with its scope), also in `_meta`. A tool that
+  needs the buyer's login answers `isError: true` with `AUTH_REQUIRED`, `login_required: true` and
+  `_meta["mcp/www_authenticate"]` (the `WWW-Authenticate` challenge ChatGPT uses to show its login). A bad or
+  expired token is a `401` with `WWW-Authenticate: Bearer resource_metadata="…", error="invalid_token"`.
+  Details: [07-customers-oauth.md](07-customers-oauth.md).
 
 ```bash
 curl -s APP/mcp -H "Content-Type: application/json" \

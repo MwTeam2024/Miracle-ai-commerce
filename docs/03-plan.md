@@ -105,6 +105,18 @@ for approval (`npm run submission`).
 **Status:** PM2 file, worker, `/healthz`, Sentry (no personal data), Redis rate limits, load test script, key rotation
 script and [06-deploy.md](06-deploy.md). No server yet; security review and load test pending.
 
+## Phase 8: buyer login, AI app login, store pages
+
+From the "Final Technical Architecture" plan: buyers log in with their store's customer account before they add to
+cart (every store), AI apps connect with OAuth 2.1 (PKCE), every store gets a public page and a place in the store
+list, merchants get an API, and the plan's `api.` / `mcp.` / `auth.` subdomains and Hostinger VPS files are ready.
+
+**Status:** built and tested (unit tests, plus an end-to-end run on a scratch database with Shopify faked, on one
+host and on subdomains). Not yet deployed. Needs the Shopify callback URL deployed, the new `customer_read_customers`
+scope, protected customer data (name, email) and new customer accounts on each store. Open decision: the plan
+prefers Auth0 or Keycloak for the AI app login; it is built into the app for now. See
+[07-customers-oauth.md](07-customers-oauth.md).
+
 ## Next steps
 
 1. Create the database and `.env`, link the new Shopify app, request protected customer data access (05-setup.md).

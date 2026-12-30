@@ -15,7 +15,8 @@ export type CommerceErrorCode =
   | "OTP_WRONG"
   | "OTP_EXPIRED"
   | "OTP_LIMIT"
-  | "CANNOT_CANCEL";
+  | "CANNOT_CANCEL"
+  | "AUTH_REQUIRED"; // the buyer must log in to the store first (MCP: the AI app shows its login)
 
 export class CommerceError extends Error {
   constructor(

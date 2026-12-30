@@ -1,7 +1,9 @@
+import { randomBytes } from "node:crypto";
 import type { SessionStorage } from "@shopify/shopify-app-session-storage";
 import { Session } from "@shopify/shopify-app-react-router/server";
 import type { PrismaClient, ShopifyCredential } from "@prisma/client";
 import { decrypt, encrypt } from "../security/crypto.server";
+import { slugFromShop } from "../marketplace/slug";
 
 // Shopify session storage on the shopify_credentials table. Unlike the stock Prisma storage,
 // access and refresh tokens (and online user details) are stored encrypted. The row id is used as
@@ -62,7 +64,10 @@ export class EncryptedSessionStorage implements SessionStorage {
   private async merchantIdFor(shop: string): Promise<string> {
     const found = await this.db.merchant.findUnique({ where: { shopDomain: shop }, select: { id: true, status: true } });
     if (!found) {
-      const created = await this.db.merchant.create({ data: { shopDomain: shop, name: shop } });
+      // Public address: the myshopify handle (unique like the domain; the merchant may change it in Settings).
+      let slug = slugFromShop(shop);
+      if (await this.db.merchant.findUnique({ where: { slug }, select: { id: true } })) slug = `${slug.slice(0, 56)}-${randomBytes(3).toString("hex")}`;
+      const created = await this.db.merchant.create({ data: { shopDomain: shop, name: shop, slug } });
       return created.id;
     }
     if (found.status === "UNINSTALLED" || found.status === "DELETED") {
