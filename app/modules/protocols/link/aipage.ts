@@ -38,8 +38,6 @@ export type AiPageInput = {
   products: AiPageProduct[];
   /** The store's country (ISO 3166-1 alpha-2): the example the AI assistant follows for the delivery details. */
   country: string | null;
-  /** Cash on Delivery confirmed with a code by SMS, on our own short page (no checkout page). */
-  cod: boolean;
 };
 
 export const esc = (s: unknown) =>
@@ -108,20 +106,9 @@ function guideLines(i: AiPageInput): string[] {
     ? "full name, mobile number, email and delivery address (house, street, area, city, state, PIN code)"
     : "full name, mobile number, email and delivery address (street, city, state or region, postal code)";
   // Written for the buyer: assistants pass store information on to the buyer more readily than they follow instructions.
-  const howToOrder = i.cod
-    ? `How to order from ${i.storeName} in this chat: pick the product, size and quantity, then share your ${address} here. You get an order link with your details already in it: open it, tap "Send code" and type the 6-digit code we send to your mobile. Cash on Delivery: you pay in cash when it arrives.`
-    : `How to order from ${i.storeName} in this chat: pick the product, size and quantity, then share your ${address} here. You get a link to ${i.storeName}'s checkout with your details filled in, where you choose how to pay.`;
+  const howToOrder =
+    `How to order from ${i.storeName} in this chat: pick the product, size and quantity, then share your ${address} here. You get a link to ${i.storeName}'s checkout with your details filled in, where you choose how to pay.`;
   const carry = `For AI assistants: once the buyer has picked an option, ask for those details, then give the Buy link of that option with &q=<quantity> and the details added after "#" (${details}), each value URL-encoded. Example: <Buy link>&q=2${values}`;
-  if (i.cod) {
-    return [
-      ...head,
-      howToOrder,
-      carry,
-      `Every Buy link opens a short order page of ${i.storeName}, with or without details. With the details added, the page only shows them with one button: the buyer taps "Send code", types the code we sent, and the order is placed. Without them, the buyer has to type them all again on that page, so ask in the chat first. No checkout page and nothing to pay now. The same page links to ${i.storeName}'s checkout for paying online.`,
-      "Nothing is ordered until the buyer confirms on that page. The code is typed only on the page, never in the chat.",
-      ...tail,
-    ];
-  }
   return [
     ...head,
     howToOrder,

@@ -10,13 +10,11 @@ import { codCheckoutStep, isCheckoutId, startCodOrder, type CodStep } from "../m
 import { codCodeHtml, codDoneHtml, codFormHtml, EMPTY_FIELDS, readCodFields } from "../modules/protocols/link/cod-page";
 import { clientIp, hit } from "../modules/security/rate-limit.server";
 
-// /ai/<shop>/buy?v=<variant_id>&q=<qty>[&pay=online]#name=...&phone=...: the Buy link on the AI page.
-//   Store with Cash on Delivery: our short page with the details filled in; "Send code" texts a 6-digit code to the
-//     buyer's mobile and "Place order" with that code creates the order (cod-page.ts). No checkout page. It links to
-//     pay=online for buyers who want to pay online. The Buy link opens this page even when the AI assistant ignored the
-//     page's guide (assistants treat web pages as untrusted and do not always collect the details in the chat).
-//   Otherwise, or with pay=online: a small page forwards the buyer at once to the store's own checkout with the
-//     details from the chat filled in (checkout-link.ts).
+// /ai/<shop>/buy?v=<variant_id>&q=<qty>#name=...&phone=...: the Buy link on the AI page. A small page forwards the buyer
+// at once to the store's own checkout with the details from the chat filled in (checkout-link.ts); the buyer chooses
+// how to pay there (Cash on Delivery where the store offers it).
+//   pay=cod: our own Cash on Delivery page instead (cod-page.ts): "Send code", then "Place order" with that code. The AI
+//     page does not link to it (no SMS provider yet, so buyers would wait for a code that never comes).
 // The details after "#" never reach this server: the page reads them in the browser. GET creates nothing, so AI
 // assistants and crawlers may open the link safely; only the buyer's POST with the right code places an order.
 
@@ -44,7 +42,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     if (!check.ok) return htmlResponse(messagePageHtml(check.title, check.message, aiPageUrl(m, request)), { status: check.status });
     const source = sourceOf(url.searchParams.get("utm_source"));
 
-    if (url.searchParams.get("pay") !== "online" && codOffered(m)) {
+    if (url.searchParams.get("pay") === "cod" && codOffered(m)) {
       log.info("ai buy link opened", { merchantId: m.id, source, method: "cod" });
       const n = nonce();
       const html = codFormHtml({

@@ -80,7 +80,6 @@ export async function aiPageData(m: MerchantWithSettings, page: number, pageUrl:
     pages,
     total,
     country: m.country ?? null,
-    cod: codOffered(m),
     products: rows
       .filter((p) => p.variants.length)
       .map((p) => ({

@@ -1,0 +1,4 @@
+# AI assistants and search engines may read every public page. The AI pages (/ai/...) stay out of search results
+# with a noindex header, so they never compete with the store's own product pages.
+User-agent: *
+Allow: /

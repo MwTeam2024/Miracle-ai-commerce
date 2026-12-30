@@ -21,7 +21,6 @@ const input = (over: Partial<AiPageInput> = {}): AiPageInput => ({
   pages: 1,
   total: 2,
   country: "IN",
-  cod: false,
   products: [
     {
       title: "Running Shoe",
@@ -109,16 +108,9 @@ describe("AI page (text, llms.txt)", () => {
   it("links the other pages of the text version", () => {
     expect(text).toContain(`- Page 2: ${PAGE}/llms.txt?page=2`);
   });
-  it("offers Cash on Delivery with a code by SMS when the store has it", () => {
-    const cod = aiPageText(input({ cod: true }));
-    expect(cod).toContain("Every Buy link opens a short order page of Demo Store, with or without details");
-    expect(cod).toContain('tap "Send code" and type the 6-digit code we send to your mobile');
-    expect(cod).toContain('the buyer taps "Send code", types the code we sent, and the order is placed');
-    expect(cod).toContain("No checkout page and nothing to pay now");
-    expect(cod).toContain("links to Demo Store's checkout for paying online");
-    expect(cod).toContain("<Buy link>&q=2#name=Asha%20Verma"); // the same link carries the details
-    expect(cod).toContain("never in the chat");
-    expect(text).not.toContain("short order page"); // not offered when the store has no Cash on Delivery
+  it("sends every buyer to the store's own checkout, without a code", () => {
+    expect(text).toContain("Every Buy link opens Demo Store's own checkout, with or without details");
+    expect(text).not.toMatch(/Send code|6-digit/);
   });
   it("uses a postal code and an international phone outside India", () => {
     const other = aiPageText(input({ country: "US", currency: "USD" }));
