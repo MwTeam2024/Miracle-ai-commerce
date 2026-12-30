@@ -1,4 +1,5 @@
 import { appUrl } from "../../../env.server";
+import { TAP_META } from "../../commerce/cod-confirm";
 
 // The cards an MCP Apps host (ChatGPT plugins, Claude and others) shows inside the chat: products, options, cart,
 // the Cash on Delivery confirmation link and the placed order. One HTML page serves every tool; it picks a view from the
@@ -7,7 +8,7 @@ import { appUrl } from "../../../env.server";
 // (create_cart, create_checkout, confirm_checkout) and the buyer sees each step in the conversation.
 
 /** Change the name (v2, v3...) when the page changes in a way old chats must not reuse: hosts cache by URI. */
-export const WIDGET_URI = "ui://miracle-commerce/shop-v3.html";
+export const WIDGET_URI = "ui://miracle-commerce/shop-v4.html";
 export const WIDGET_MIME = "text/html;profile=mcp-app";
 
 /** Product images of Shopify stores. Other image hosts are not allowed by the card's CSP (the image is hidden). */
@@ -29,6 +30,8 @@ const UI_TOOLS: Record<string, [invoking: string, invoked: string]> = {
 
 /** _meta for tools/list: links the tool to the card (MCP Apps key plus ChatGPT's older alias). */
 export function toolUiMeta(name: string): Record<string, unknown> | undefined {
+  // Called by the card after the buyer's tap; hidden from the model.
+  if (name === "place_cod_order") return { ui: { visibility: ["app"] }, "openai/visibility": "private", "openai/widgetAccessible": true };
   const status = UI_TOOLS[name];
   if (!status) return undefined;
   return {
@@ -119,7 +122,7 @@ p{margin:8px 0 0}
   "use strict";
   var app = document.getElementById("app");
   var hasHost = window.parent && window.parent !== window;
-  var nextId = 1, pending = {}, lastKey = "", ready = false, lastSize = "";
+  var nextId = 1, pending = {}, lastKey = "", tap = null, ready = false, lastSize = "";
 
   // ---------------------------------------------------------------- small DOM helpers (text only, never HTML)
   function el(tag, cls, text) {
@@ -176,7 +179,7 @@ p{margin:8px 0 0}
       if (p) { delete pending[m.id]; if (m.error) p.reject(m.error); else p.resolve(m.result); }
       return;
     }
-    if (m.method === "ui/notifications/tool-result") show(m.params && m.params.structuredContent);
+    if (m.method === "ui/notifications/tool-result") { keepTap(m.params); show(m.params && m.params.structuredContent); }
     else if (m.method === "ui/notifications/host-context-changed") theme(m.params && m.params.theme);
     // Requests from the host (for example ui/resource-teardown) only need an empty answer.
     if (m.method && m.id !== undefined && m.id !== null) post({ jsonrpc: "2.0", id: m.id, result: {} });
@@ -201,6 +204,26 @@ p{margin:8px 0 0}
       .catch(function () { hint("Type this in the chat: " + text); });
   }
 
+  /** The order button's data from a result's _meta. Hosts wrap the result differently, so look in each place. */
+  function keepTap(r) {
+    if (!r || typeof r !== "object") return;
+    [r, r._meta, r.call_tool_result && r.call_tool_result._meta, r.mcp_tool_result && r.mcp_tool_result._meta].forEach(function (m) {
+      var t = m && m["${TAP_META}"];
+      if (t && t.checkout_id && t.tap_token) tap = t;
+    });
+  }
+
+  /** A tool call made by the card after the buyer's tap, not by the model. Resolves with the structuredContent. */
+  function callTool(name, args) {
+    var o = window.openai;
+    var call = o && typeof o.callTool === "function" ? Promise.resolve(o.callTool(name, args)) : request("tools/call", { name: name, arguments: args });
+    return call.then(function (r) {
+      var data = r && (r.structuredContent || (r.result && r.result.structuredContent));
+      if (!data || typeof data !== "object") throw { code: "NO_RESULT" };
+      return data;
+    });
+  }
+
   function openLink(url) {
     var u = https(url);
     if (!u) return;
@@ -222,7 +245,7 @@ p{margin:8px 0 0}
   function show(data) {
     if (!data || typeof data !== "object") return;
     var key;
-    try { key = JSON.stringify(data); } catch (e) { key = String(Date.now()); }
+    try { key = JSON.stringify([data, tap]); } catch (e) { key = String(Date.now()); }
     if (key === lastKey) return;
     lastKey = key;
     app.textContent = "";
@@ -338,6 +361,7 @@ p{margin:8px 0 0}
     add(panel, sum(k.method === "cod" ? "Pay on delivery" : "Total", k.total_text, "total"));
 
     if (k.method === "cod" && k.status === "AWAITING_CONFIRMATION") {
+      if (tap && tap.checkout_id === k.checkout_id) return tapView(k, panel, tap);
       // The code is typed on our own page, never in the chat or in this card.
       var to = k.otp && k.otp.sent_to ? " to " + k.otp.sent_to : "";
       add(panel, el("p", "", "We sent a 6-digit code" + to + ". Enter it on the confirmation page to place your order."));
@@ -354,18 +378,46 @@ p{margin:8px 0 0}
     return panel;
   }
 
+  /** The buyer checks the details and places the order here. */
+  function tapView(k, panel, t) {
+    add(panel, el("p", "muted", "Deliver to: " + str(t.deliver_to)));
+    add(panel, el("p", "", "Check the details. The store may call you before it sends the order."));
+    var note = el("p", "muted"), backup = el("div", "actions");
+    var place = button("Place order", true, function () {
+      note.className = "muted"; note.textContent = "Placing your order…"; resized();
+      callTool("place_cod_order", { checkout_id: k.checkout_id, tap_token: t.tap_token }).then(function (r) {
+        if (r.error) { note.className = "err"; note.textContent = str(r.error); resized(); return; }
+        show(r);
+        if (r.order && r.order.name) say("I tapped Place order on the card. Order " + clean(r.order.name) + " is placed (checkout " + k.checkout_id + ").");
+      }, function () {
+        // The host stopped the call or the answer got lost. A second tap never makes a second order.
+        place.disabled = false;
+        note.className = "err"; note.textContent = "We got no answer. Tap Place order again, or use one of these:";
+        backup.textContent = "";
+        var page = https(k.confirm_url);
+        add(backup,
+          button("Check order status", false, function () { say("Is my order placed? (checkout " + k.checkout_id + ")"); }, true),
+          page ? button("Confirm with a code", false, function () { openLink(page); }, true) : null);
+        resized();
+      });
+    });
+    return add(panel, add(el("div", "actions"), place, button("Cancel", false, function () { say("Cancel checkout " + k.checkout_id + "."); })), note, backup);
+  }
+
   // ---------------------------------------------------------------- start
   if (window.ResizeObserver) new ResizeObserver(resized).observe(app);
 
   var o = window.openai;
   if (o) {
     theme(o.theme);
+    keepTap(o.toolResponseMetadata);
     if (o.toolOutput) show(o.toolOutput);
     window.addEventListener("openai:set_globals", function (e) {
       var g = e && e.detail && e.detail.globals;
       if (!g) return;
       if (g.theme) theme(g.theme);
-      if (g.toolOutput) show(g.toolOutput);
+      keepTap(g.toolResponseMetadata);
+      if (g.toolOutput || g.toolResponseMetadata) show(g.toolOutput || o.toolOutput);
     });
   }
 

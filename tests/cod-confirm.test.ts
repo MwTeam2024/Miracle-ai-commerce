@@ -94,9 +94,10 @@ describe("Cash on Delivery confirmation page", () => {
 
 describe("outside AI apps never handle the code", () => {
   it("get a link and are told not to ask for the code", () => {
-    const p = codConfirmPrompt(URL_);
+    const p = codConfirmPrompt(URL_, false);
     expect(p.confirm_url).toBe(URL_);
-    expect(p.next_step).toMatch(/Never ask for the code/);
+    expect(p.next_step).toMatch(/^Give the buyer confirm_url.*Never ask for the code/);
+    expect(codConfirmPrompt(URL_, true).next_step).toMatch(/you cannot place the order.*Only if they see no card/);
   });
 
   it("see confirm_checkout without a field for it", async () => {

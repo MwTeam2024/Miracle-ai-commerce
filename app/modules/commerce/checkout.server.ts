@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Channel, Checkout } from "@prisma/client";
 import { forMerchant, systemDb } from "../../db.server";
-import { appUrl } from "../../env.server";
+import { appUrl, env } from "../../env.server";
 import { liveCheckVariants } from "../catalog/live.server";
 import { formatMoney, sameMoney, toAmount } from "../catalog/money";
 import { adminFor, loadMerchant } from "../merchants/access.server";
@@ -16,7 +16,7 @@ import { getCart, loadCart, setCartBuyer, tagCartForCheckout } from "./cart.serv
 import { CommerceError } from "./errors";
 import { checkIndianAddress, type CodDetailsInput, type IndianAddress } from "./india";
 import { recordOrderFromCheckout } from "./orders.server";
-import { codConfirmPrompt, codConfirmUrl } from "./cod-confirm";
+import { codConfirmPrompt, codConfirmUrl, tapToken, tapTokenMatches, UNCONFIRMED_TAG } from "./cod-confirm";
 
 // Checkouts (spec section 9). Every mode needs an explicit buyer confirmation:
 //   online        Shopify checkout: the buyer pays on the store's own checkout page (checkoutUrl of the cart).
@@ -64,13 +64,13 @@ const METHOD_OF: Record<Checkout["mode"], CheckoutMethod> = {
 };
 
 async function storeOf(merchantId: string) {
-  const m = await systemDb.merchant.findUniqueOrThrow({ where: { id: merchantId }, select: { id: true, name: true, shopDomain: true } });
-  return { id: m.id, name: m.name, shopDomain: m.shopDomain };
+  const m = await systemDb.merchant.findUniqueOrThrow({ where: { id: merchantId }, select: { id: true, name: true, shopDomain: true, isDevStore: true } });
+  return { id: m.id, name: m.name, shopDomain: m.shopDomain, isDevStore: m.isDevStore };
 }
 
 async function viewOf(c: Checkout, extra: Partial<CheckoutView> = {}): Promise<CheckoutView> {
   const method = METHOD_OF[c.mode];
-  const { shopDomain, ...store } = await storeOf(c.merchantId);
+  const { shopDomain, isDevStore, ...store } = await storeOf(c.merchantId);
   const order = c.status === "COMPLETED" ? await systemDb.order.findFirst({ where: { checkoutId: c.id }, select: { name: true, financialStatus: true } }) : null;
   const next: Record<string, string> = {
     online: "Give the buyer checkout_url. They enter their address and pay on the store's checkout page.",
@@ -110,7 +110,7 @@ async function viewOf(c: Checkout, extra: Partial<CheckoutView> = {}): Promise<C
     ...extra,
     // Outside AI apps: the buyer types the code on our page, so it never passes through the chat.
     ...(c.channel === "MCP" && c.mode === "COD_DRAFT_ORDER" && c.status === "AWAITING_CONFIRMATION"
-      ? codConfirmPrompt(codConfirmUrl(appUrl(), shopDomain, c.id))
+      ? codConfirmPrompt(codConfirmUrl(appUrl(), shopDomain, c.id), isDevStore)
       : {}),
   };
 }
@@ -471,7 +471,44 @@ export async function confirmCheckout(opts: { checkoutId: string; otp?: string; 
   return placeCod(c);
 }
 
-async function placeCod(c: Checkout): Promise<CheckoutView> {
+/**
+ * What the chat card needs for its "Place order" button (cod-confirm.ts), or null when the button is not offered.
+ * Goes into _meta only: never into what the model reads.
+ */
+export async function codTapFor(checkoutId: string): Promise<{ checkout_id: string; tap_token: string; deliver_to: string } | null> {
+  const c = await systemDb.checkout.findUnique({ where: { id: checkoutId }, include: { merchant: { select: { isDevStore: true } } } });
+  if (!c?.merchant.isDevStore || !canTap(c) || !c.otpHash || !c.buyerDataEnc) return null;
+  const a: IndianAddress = JSON.parse(await decrypt(c.buyerDataEnc, c.id));
+  return {
+    checkout_id: c.id,
+    tap_token: tapToken(env().APP_HASH_SECRET, c.id, c.otpHash),
+    deliver_to: `${a.firstName} ${a.lastName}`.trim() + `, ${a.address1}, ${a.city}, ${a.stateName} ${a.zip} (${a.phoneMasked}, ${a.email})`,
+  };
+}
+
+const canTap = (c: Checkout) =>
+  c.channel === "MCP" && c.mode === "COD_DRAFT_ORDER" && c.status === "AWAITING_CONFIRMATION" &&
+  c.expiresAt > new Date() && c.otpExpiresAt !== null && c.otpExpiresAt > new Date();
+
+/** The buyer tapped "Place order" on the chat card. Development stores only. */
+export async function placeCodByTap(opts: { checkoutId: string; token: string; merchantId: string }): Promise<CheckoutView> {
+  const c = await loadCheckout(opts.checkoutId, opts.merchantId);
+  if (c.status === "COMPLETED") return viewOf(c); // a second tap, or a retry after a lost answer
+  const merchant = await loadMerchant(c.merchantId);
+  if (!merchant?.isDevStore) throw new CommerceError("DENIED", "This store asks for a code to confirm the order.", "give the buyer confirm_url");
+  if (!canTap(c)) throw new CommerceError("EXPIRED", "This order request has expired. Please start the checkout again.", "call create_checkout again");
+  if (!tapTokenMatches(env().APP_HASH_SECRET, c.id, c.otpHash, opts.token)) {
+    throw new CommerceError("DENIED", "Only the buyer can place this order, with the button on the card.", "ask the buyer to tap Place order, or give them confirm_url");
+  }
+  const lock = await forMerchant(c.merchantId).checkout.updateMany({
+    where: { id: c.id, status: "AWAITING_CONFIRMATION", otpHash: c.otpHash },
+    data: { otpHash: null, otpTestCodeEnc: null, buyerConfirmedAt: new Date(), confirmationMethod: "BUTTON" },
+  });
+  if (!lock.count) throw new CommerceError("EXPIRED", "This order is already being placed. Please wait a moment.");
+  return placeCod(c, "tap");
+}
+
+async function placeCod(c: Checkout, how: "code" | "tap" = "code"): Promise<CheckoutView> {
   const db = forMerchant(c.merchantId);
   const cart = c.cartId ? await db.cart.findUnique({ where: { id: c.cartId }, include: { items: true } }) : null;
   if (!cart) throw new CommerceError("NOT_FOUND", "The cart for this order is gone.");
@@ -490,8 +527,12 @@ async function placeCod(c: Checkout): Promise<CheckoutView> {
       shippingCharge: charge != null && toAmount(charge)! > 0 ? { amount: String(charge), currencyCode: basics.currency, title: "Delivery" } : null,
       discountCodes: cart.discountCodes,
       paymentTermsTemplateId: basics.fulfillmentTermsId,
-      tags: tagsFor({ platformKey: c.platformKey ?? "own_widget", channel: c.channel ?? "WIDGET" }, "COD"),
-      note: "Cash on Delivery order placed through the Miracle AI shopping assistant. The buyer confirmed it with a one-time code.",
+      tags: [...tagsFor({ platformKey: c.platformKey ?? "own_widget", channel: c.channel ?? "WIDGET" }, "COD"), ...(how === "tap" ? [UNCONFIRMED_TAG] : [])],
+      note:
+        "Cash on Delivery order placed through the Miracle AI shopping assistant. " +
+        (how === "tap"
+          ? "The buyer tapped Place order in the chat. The phone number is NOT verified: call the buyer before shipping."
+          : "The buyer confirmed it with a one-time code."),
       attributes: [{ key: "_miracle_checkout", value: c.id }],
     });
     draftId = draft.id;

@@ -87,6 +87,9 @@ Which scope each tool needs, and when a buyer must log in: [07-customers-oauth.m
      5 wrong tries, 10 minutes).
      Over MCP the code never passes through the chat (ChatGPT blocks tool calls that carry one): the result has
      `confirm_url` (`APP/ai/{shop}/confirm?checkout=…`), where the buyer types the code and places the order.
+     Development stores: the chat card also has a "Place order" button (no code, no link). Its token travels in the
+     result's `_meta`, which hosts hide from the model, to the card-only tool `place_cod_order`; it works once, for 10
+     minutes. The order is tagged `COD: Unconfirmed`: the phone number is not verified, so call before shipping.
 4. `track_order` / `retrieve_order_details` later.
 
 Same `idempotency_key` = same checkout (safe retries). A price change between cart and checkout returns

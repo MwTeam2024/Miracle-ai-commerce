@@ -40,6 +40,8 @@ export type ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> = {
   scope: Scope;
   /** Only shown where buyers can log in (the buyer's own profile). */
   buyerOnly?: boolean;
+  /** Called by our card in the chat after the buyer taps, never by a model: listed on MCP with app-only visibility. */
+  cardOnly?: boolean;
   run(input: z.infer<S>, ctx: ToolContext): Promise<unknown>;
   /** Short summary of the output for agent_actions (no personal data). */
   summarize?(output: any): Record<string, unknown>;

@@ -148,7 +148,7 @@ async function toolsTurn(
   assistantName?: string | null,
   notes?: string | null,
 ) {
-  const tools = TOOLS.map((tool) => ({ name: tool.name, description: tool.description, parameters: inputJsonSchema(tool) }));
+  const tools = TOOLS.filter((tool) => !tool.cardOnly).map((tool) => ({ name: tool.name, description: tool.description, parameters: inputJsonSchema(tool) }));
   const history = await recentHistory(conversationId);
   const messages: ChatMessage[] = [{ role: "system", content: await systemPrompt(ctx, lang, assistantName, notes) }, ...history];
   // recentHistory already includes the message just saved.

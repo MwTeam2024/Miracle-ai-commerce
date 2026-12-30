@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { applyDiscount, createCart, getCart, updateCart } from "../commerce/cart.server";
-import { cancelCheckout, confirmCheckout, createCheckout, getCheckout } from "../commerce/checkout.server";
+import { cancelCheckout, confirmCheckout, createCheckout, getCheckout, placeCodByTap } from "../commerce/checkout.server";
 import { CommerceError } from "../commerce/errors";
 import { estimateShipping } from "../commerce/estimate.server";
 import { findOrder } from "../commerce/orders.server";
@@ -219,6 +219,24 @@ export const confirmCheckoutTool: ToolDef<typeof confirmInput> = {
   summarize: (o) => ({ checkout: o?.checkout_id, status: o?.status, order: o?.order?.name ?? null }),
 };
 
+const tapInput = z.object({ checkout_id: id("checkout_id"), tap_token: z.string().min(20).max(100) });
+
+export const placeCodOrderTool: ToolDef<typeof tapInput> = {
+  name: "place_cod_order",
+  title: "Place order",
+  description: "Used by the order card when the buyer taps Place order. Not for assistants.",
+  input: tapInput,
+  write: true,
+  scope: "checkout:create",
+  cardOnly: true,
+  async run(input, ctx) {
+    if (ctx.channel !== "MCP") throw new CommerceError("DENIED", "This is not available here.");
+    const merchantId = await checkoutScope(input.checkout_id, ctx, "checkout:create");
+    return placeCodByTap({ checkoutId: input.checkout_id, token: input.tap_token, merchantId });
+  },
+  summarize: (o) => ({ checkout: o?.checkout_id, status: o?.status, order: o?.order?.name ?? null }),
+};
+
 const cancelInput = z.object({ checkout_id: id("checkout_id") });
 
 export const cancelCheckoutTool: ToolDef<typeof cancelInput> = {
@@ -293,6 +311,7 @@ export const COMMERCE_TOOLS = [
   estimateShippingTool,
   createCheckoutTool,
   confirmCheckoutTool,
+  placeCodOrderTool,
   cancelCheckoutTool,
   trackOrderTool,
   retrieveOrderDetailsTool,

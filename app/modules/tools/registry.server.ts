@@ -30,7 +30,7 @@ export function inputJsonSchema(tool: ToolDef): Record<string, unknown> {
 }
 
 export function toolList(filter?: (t: ToolDef) => boolean) {
-  return TOOLS.filter(filter ?? (() => true)).map((t) => ({
+  return TOOLS.filter(filter ?? ((t) => !t.cardOnly)).map((t) => ({
     name: t.name,
     title: t.title,
     description: t.description,
@@ -43,7 +43,7 @@ export function toolList(filter?: (t: ToolDef) => boolean) {
 
 // ---------------------------------------------------------------- redaction for logs
 
-const SECRET_KEYS = /^(otp|phone|email|address|cod_details|name|pincode|city|state)$/i;
+const SECRET_KEYS = /^(otp|tap_token|phone|email|address|cod_details|name|pincode|city|state)$/i;
 
 export function redact(value: unknown, depth = 0): unknown {
   if (depth > 4) return "[…]";
@@ -67,7 +67,7 @@ function limitsFor(tool: ToolDef, ctx: ToolContext) {
   const who = `${ctx.surface}:${ctx.ip ?? "unknown"}`;
   const limits = [{ key: `tool:${who}`, max: 120, windowSec: 60 }];
   if (tool.write) limits.push({ key: `tool-write:${who}`, max: 30, windowSec: 60 });
-  if (tool.name === "create_checkout" || tool.name === "confirm_checkout") limits.push({ key: `tool-checkout:${who}`, max: 10, windowSec: 60 });
+  if (tool.name === "create_checkout" || tool.name === "confirm_checkout" || tool.cardOnly) limits.push({ key: `tool-checkout:${who}`, max: 10, windowSec: 60 });
   if (ctx.merchantId) limits.push({ key: `tool-store:${ctx.merchantId}`, max: 2000, windowSec: 60 });
   return limits;
 }

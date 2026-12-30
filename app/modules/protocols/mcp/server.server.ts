@@ -1,5 +1,8 @@
 import { systemDb } from "../../../db.server";
 import { DEFAULT_SCOPES, wwwAuthenticate, type Scope } from "../../oauth/oauth";
+import { TAP_META } from "../../commerce/cod-confirm";
+import { codTapFor } from "../../commerce/checkout.server";
+import { log } from "../../observability/log.server";
 import { executeTool, toolList } from "../../tools/registry.server";
 import type { ToolContext } from "../../tools/types";
 import { readWidget, toolUiMeta, WIDGET_URI, widgetResource } from "./widget";
@@ -69,7 +72,7 @@ async function instructions(ctx: ToolContext) {
     (cod ? ", or cod (Cash on Delivery, only stores in India that offer it)" : "") +
     ". Never choose for them.\n" +
     "4. After the buyer says yes: create_checkout with buyer_confirmed=true and give the buyer the URL." +
-    (cod ? " cod: collect name, mobile, email, address, city, state and PIN code (all required) from the buyer, then give them confirm_url: they type their 6-digit code on that page, never in the chat. When they are done, confirm_checkout with the checkout_id tells the order number." : "") +
+    (cod ? " cod: collect name, mobile, email, address, city, state and PIN code (all required) from the buyer, then follow next_step: only the buyer can place the order (a button on the card, or their 6-digit code on the confirm_url page, never in the chat). When they are done, confirm_checkout with the checkout_id tells the order number." : "") +
     "\n" +
     "5. track_order / retrieve_order_details for order status.\n" +
     "Hosts that show cards display products, cart and checkout to the buyer, so keep your text short there. " +
@@ -165,6 +168,14 @@ async function handle(msg: any, ctx: ToolContext, auth: McpAuthInfo | null): Pro
           ...toolResult({ error: r.error.message, code: r.error.code, hint: r.error.hint, login_required: true }, true),
           _meta: { "mcp/www_authenticate": [challenge] },
         });
+      }
+      if (r.ok && name === "create_checkout") {
+        // For the card only (hidden from the model): its "Place order" button. Without it the confirm_url page works.
+        const tap = await codTapFor(String((r.data as { checkout_id?: string }).checkout_id ?? "")).catch((err) => {
+          log.warn("order button not offered", { error: String(err) });
+          return null;
+        });
+        if (tap) return result(id, { ...toolResult(r.data), _meta: { [TAP_META]: tap } });
       }
       return result(id, r.ok ? toolResult(r.data) : toolResult({ error: r.error.message, code: r.error.code, hint: r.error.hint }, true));
     }
