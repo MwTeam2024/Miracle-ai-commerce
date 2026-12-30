@@ -153,7 +153,7 @@ const codDetails = z.object({
   city: z.string().max(50),
   state: z.string().max(50).describe("Indian state or union territory."),
   pincode: z.string().max(10),
-  email: z.string().max(120).optional(),
+  email: z.string().max(120).describe("Required: the order confirmation goes here."),
 });
 
 const checkoutInput = z.object({
@@ -171,7 +171,7 @@ export const createCheckoutTool: ToolDef<typeof checkoutInput> = {
   title: "Create checkout",
   description:
     "Starts payment for a cart after the buyer confirmed. Ask the buyer how they want to pay and never choose for them. " +
-    "online/payment_link return a URL for the buyer. cod sends a 6-digit code to the buyer's phone; then call confirm_checkout. " +
+    "online/payment_link return a URL for the buyer. cod sends the buyer a 6-digit code; then follow next_step. " +
     "The store, not you, sets the final total.",
   input: checkoutInput,
   write: true,
@@ -179,7 +179,7 @@ export const createCheckoutTool: ToolDef<typeof checkoutInput> = {
   async run(input, ctx) {
     const merchantId = await cartScope(input.cart_id, ctx, "checkout:create");
     if (input.payment_method === "cod" && !input.cod_details) {
-      throw new CommerceError("INVALID", "For Cash on Delivery I need the name, mobile number, address, city, state and pincode.", "ask the buyer for cod_details");
+      throw new CommerceError("INVALID", "For Cash on Delivery I need the name, mobile number, address, city, state, pincode and email.", "ask the buyer for cod_details");
     }
     const session = await commerceSessionFor(merchantId, ctx.conversationId);
     return createCheckout({

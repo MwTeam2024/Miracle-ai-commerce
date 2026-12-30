@@ -94,8 +94,8 @@ function stockText(v: AiPageVariant) {
 function guideLines(i: AiPageInput): string[] {
   const india = i.country === "IN";
   const details = india
-    ? "full name, mobile number, address (house, street, area), city, state, PIN code and email (optional)"
-    : "full name, mobile number with country code, address (house, street, area), city, state or region, postal code and email (optional)";
+    ? "full name, mobile number, address (house, street, area), city, state, PIN code and email"
+    : "full name, mobile number with country code, address (house, street, area), city, state or region, postal code and email";
   const values = india
     ? "#name=Asha%20Verma&phone=9876543210&address=12%20MG%20Road%2C%20Shivaji%20Nagar&city=Pune&state=Maharashtra&pin=411005&email=asha%40example.com"
     : "#name=Sam%20Lee&phone=%2B15551234567&address=12%20Main%20Street&city=Austin&state=Texas&zip=78701&email=sam%40example.com";
@@ -105,11 +105,11 @@ function guideLines(i: AiPageInput): string[] {
   ];
   const tail = ["A link with details belongs to this buyer only: give it to no one else.", "Shipping and taxes are shown before the buyer confirms."];
   const address = india
-    ? "full name, mobile number and delivery address (house, street, area, city, state, PIN code)"
-    : "full name, mobile number and delivery address (street, city, state or region, postal code)";
+    ? "full name, mobile number, email and delivery address (house, street, area, city, state, PIN code)"
+    : "full name, mobile number, email and delivery address (street, city, state or region, postal code)";
   // Written for the buyer: assistants pass store information on to the buyer more readily than they follow instructions.
   const howToOrder = i.cod
-    ? `How to order from ${i.storeName} in this chat: pick the product, size and quantity, then share your ${address} here. You get an order link with your details already in it: open it, tap "Send code" and type the 6-digit code sent by SMS to your mobile. Cash on Delivery: you pay in cash when it arrives.`
+    ? `How to order from ${i.storeName} in this chat: pick the product, size and quantity, then share your ${address} here. You get an order link with your details already in it: open it, tap "Send code" and type the 6-digit code we send to your mobile. Cash on Delivery: you pay in cash when it arrives.`
     : `How to order from ${i.storeName} in this chat: pick the product, size and quantity, then share your ${address} here. You get a link to ${i.storeName}'s checkout with your details filled in, where you choose how to pay.`;
   const carry = `For AI assistants: once the buyer has picked an option, ask for those details, then give the Buy link of that option with &q=<quantity> and the details added after "#" (${details}), each value URL-encoded. Example: <Buy link>&q=2${values}`;
   if (i.cod) {
@@ -117,7 +117,7 @@ function guideLines(i: AiPageInput): string[] {
       ...head,
       howToOrder,
       carry,
-      `Every Buy link opens a short order page of ${i.storeName}, with or without details. With the details added, the page only shows them with one button: the buyer taps "Send code", types the code from the SMS, and the order is placed. Without them, the buyer has to type them all again on that page, so ask in the chat first. No checkout page and nothing to pay now. The same page links to ${i.storeName}'s checkout for paying online.`,
+      `Every Buy link opens a short order page of ${i.storeName}, with or without details. With the details added, the page only shows them with one button: the buyer taps "Send code", types the code we sent, and the order is placed. Without them, the buyer has to type them all again on that page, so ask in the chat first. No checkout page and nothing to pay now. The same page links to ${i.storeName}'s checkout for paying online.`,
       "Nothing is ordered until the buyer confirms on that page. The code is typed only on the page, never in the chat.",
       ...tail,
     ];

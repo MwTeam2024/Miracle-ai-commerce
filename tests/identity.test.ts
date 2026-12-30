@@ -79,6 +79,7 @@ describe("checkIndianAddress (COD details)", () => {
     ["state", { state: "Atlantis" }],
     ["pincode", { pincode: "041001" }],
     ["email", { email: "nope" }],
+    ["missing email", { email: "" }],
   ])("rejects a bad %s", (_field, change) => {
     expect(() => checkIndianAddress({ ...good, ...change })).toThrow();
   });

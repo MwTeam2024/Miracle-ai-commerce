@@ -1,13 +1,13 @@
 import { appUrl } from "../../../env.server";
 
 // The cards an MCP Apps host (ChatGPT plugins, Claude and others) shows inside the chat: products, options, cart,
-// the Cash on Delivery code box and the placed order. One HTML page serves every tool; it picks a view from the
+// the Cash on Delivery confirmation link and the placed order. One HTML page serves every tool; it picks a view from the
 // tool's structuredContent and builds it with textContent only (product text is store data, never markup).
 // Buttons send the buyer's choice back as a chat message, so the model still makes every write call
 // (create_cart, create_checkout, confirm_checkout) and the buyer sees each step in the conversation.
 
 /** Change the name (v2, v3...) when the page changes in a way old chats must not reuse: hosts cache by URI. */
-export const WIDGET_URI = "ui://miracle-commerce/shop-v2.html";
+export const WIDGET_URI = "ui://miracle-commerce/shop-v3.html";
 export const WIDGET_MIME = "text/html;profile=mcp-app";
 
 /** Product images of Shopify stores. Other image hosts are not allowed by the card's CSP (the image is hidden). */
@@ -24,22 +24,16 @@ const UI_TOOLS: Record<string, [invoking: string, invoked: string]> = {
   get_cart: ["Opening the cart…", "Cart opened"],
   apply_discount: ["Checking the code…", "Code checked"],
   create_checkout: ["Starting checkout…", "Checkout started"],
-  confirm_checkout: ["Placing the order…", "Order updated"],
+  confirm_checkout: ["Checking the order…", "Order checked"],
 };
-
-// Tools the card itself calls. confirm_checkout: the Cash on Delivery code goes from the card to our server
-// without passing through the model (ChatGPT would not send the code itself, and the model never needs it).
-const CARD_CALLS = new Set(["confirm_checkout"]);
 
 /** _meta for tools/list: links the tool to the card (MCP Apps key plus ChatGPT's older alias). */
 export function toolUiMeta(name: string): Record<string, unknown> | undefined {
   const status = UI_TOOLS[name];
   if (!status) return undefined;
-  const cardCalls = CARD_CALLS.has(name);
   return {
-    ui: { resourceUri: WIDGET_URI, ...(cardCalls ? { visibility: ["model", "app"] } : {}) },
+    ui: { resourceUri: WIDGET_URI },
     "openai/outputTemplate": WIDGET_URI,
-    ...(cardCalls ? { "openai/widgetAccessible": true } : {}),
     "openai/toolInvocation/invoking": status[0],
     "openai/toolInvocation/invoked": status[1],
   };
@@ -115,8 +109,6 @@ button:disabled{opacity:.5;cursor:default}
 .sum{display:flex;justify-content:space-between;gap:10px;padding-top:6px}
 .total{font-weight:700;font-size:15px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.code{display:flex;gap:8px;margin-top:10px}
-.code input{flex:1;min-width:0;font:inherit;font-size:18px;letter-spacing:6px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 p{margin:8px 0 0}
 </style>
 </head>
@@ -207,17 +199,6 @@ p{margin:8px 0 0}
         return request("ui/message", { role: "user", content: { type: "text", text: text } });
       })
       .catch(function () { hint("Type this in the chat: " + text); });
-  }
-
-  /** A tool call made by the card (the buyer's tap), not by the model. Resolves with the tool's structuredContent. */
-  function callTool(name, args) {
-    var o = window.openai;
-    var call = o && typeof o.callTool === "function" ? Promise.resolve(o.callTool(name, args)) : request("tools/call", { name: name, arguments: args });
-    return call.then(function (r) {
-      var data = r && (r.structuredContent || (r.result && r.result.structuredContent));
-      if (!data || typeof data !== "object") throw { code: "NO_RESULT" };
-      return data;
-    });
   }
 
   function openLink(url) {
@@ -357,48 +338,13 @@ p{margin:8px 0 0}
     add(panel, sum(k.method === "cod" ? "Pay on delivery" : "Total", k.total_text, "total"));
 
     if (k.method === "cod" && k.status === "AWAITING_CONFIRMATION") {
-      var to = k.otp && k.otp.sent_to ? " to " + k.otp.sent_to : " to your mobile";
-      add(panel, el("p", "", "We sent a 6-digit code" + to + ". Enter it to place your order."));
-      var form = el("form", "code");
-      var input = el("input");
-      input.inputMode = "numeric"; input.autocomplete = "one-time-code"; input.maxLength = 6; input.placeholder = "••••••";
-      input.setAttribute("aria-label", "6-digit code");
-      var place = el("button", "primary", "Place order");
-      place.type = "submit";
-      var note = el("p", "muted");
-      var unlock = function () { place.disabled = false; input.disabled = false; input.value = ""; input.focus(); };
-      form.onsubmit = function (e) {
-        e.preventDefault();
-        var code = input.value.replace(/\D/g, "");
-        if (code.length !== 6) { input.focus(); return; }
-        place.disabled = true; input.disabled = true;
-        note.className = "muted"; note.textContent = "Placing your order…"; resized();
-        // The code goes straight to the store's server; only the result is told to the chat.
-        callTool("confirm_checkout", { checkout_id: k.checkout_id, otp: code }).then(function (r) {
-          if (r.error) {
-            note.className = "err"; note.textContent = str(r.error);
-            if (r.code !== "OTP_LIMIT" && r.code !== "DENIED") unlock();
-            resized();
-            return;
-          }
-          show(r);
-          if (r.order && r.order.name) say("I entered the code in the card. Order " + clean(r.order.name) + " is placed (checkout " + k.checkout_id + ").");
-        }, function () {
-          // This host does not let the card call tools: the code goes to the chat instead.
-          note.textContent = "";
-          say("My code is " + code + ". Please place the order (checkout " + k.checkout_id + ").");
-        });
-      };
-      add(panel, add(form, input, place), note);
-      var resend = button("Send a new code", false, function () {
-        callTool("confirm_checkout", { checkout_id: k.checkout_id, resend: true }).then(function (r) {
-          resend.disabled = false;
-          note.className = r.error ? "err" : "muted";
-          note.textContent = r.error ? str(r.error) : "A new code was sent.";
-          resized();
-        }, function () { say("Please send a new code for checkout " + k.checkout_id + "."); });
-      });
-      add(panel, add(el("div", "actions"), resend,
+      // The code is typed on our own page, never in the chat or in this card.
+      var to = k.otp && k.otp.sent_to ? " to " + k.otp.sent_to : "";
+      add(panel, el("p", "", "We sent a 6-digit code" + to + ". Enter it on the confirmation page to place your order."));
+      var page = https(k.confirm_url);
+      add(panel, add(el("div", "actions"),
+        page ? button("Enter code and place order", true, function () { openLink(page); }, true) : null,
+        button("I placed the order", false, function () { say("I confirmed the order on the page. Show me its status (checkout " + k.checkout_id + ")."); }),
         button("Cancel", false, function () { say("Cancel checkout " + k.checkout_id + "."); })));
       return panel;
     }

@@ -67,7 +67,7 @@ checked against the merchant's settings and logged in `agent_actions` without pe
 | `apply_discount` | write | `cart_id*`, `code*` | The store decides if the code applies |
 | `estimate_shipping` | read | `cart_id*`, `country*`, `province`, `city`, `zip` | Estimate only; checkout shows the final amount |
 | `create_checkout` | write | `cart_id*`, `payment_method*` (`online` \| `payment_link` \| `cod`), `buyer_confirmed*`, `idempotency_key`, `cod_details` | See "Checkout" below |
-| `confirm_checkout` | write | `checkout_id*`, `otp`, `resend` | COD: places the order with the buyer's code. Online: payment status |
+| `confirm_checkout` | write | `checkout_id*`, `otp`, `resend` | COD: places the order with the buyer's code. Online: payment status. MCP lists it without `otp` and `resend`: status only |
 | `cancel_checkout` | write | `checkout_id*` | Only before payment or order |
 | `track_order` | read | `checkout_id`, or `order_name` + `phone` or `email`, `store` | Only orders placed through our surfaces |
 | `retrieve_order_details` | read | Same as `track_order` | Items, totals, refunds, tracking |
@@ -82,9 +82,11 @@ Which scope each tool needs, and when a buyer must log in: [07-customers-oauth.m
    (Shopify invoice link) or `cod` (Cash on Delivery: India, if the store switched it on). Never choose for them.
 3. After the buyer says yes: `create_checkout` with `buyer_confirmed: true`.
    - `online` / `payment_link`: give the buyer the returned URL. Shopify takes the payment; we never see card data.
-   - `cod`: send `cod_details` (`name`, `phone`, `address`, `city`, `state`, `pincode`, optional `email`). The buyer
+   - `cod`: send `cod_details` (`name`, `phone`, `address`, `city`, `state`, `pincode`, `email`; all required). The buyer
      gets a 6-digit code by SMS; call `confirm_checkout` with it. `resend: true` sends a new code (max 3 sends,
      5 wrong tries, 10 minutes).
+     Over MCP the code never passes through the chat (ChatGPT blocks tool calls that carry one): the result has
+     `confirm_url` (`APP/ai/{shop}/confirm?checkout=…`), where the buyer types the code and places the order.
 4. `track_order` / `retrieve_order_details` later.
 
 Same `idempotency_key` = same checkout (safe retries). A price change between cart and checkout returns

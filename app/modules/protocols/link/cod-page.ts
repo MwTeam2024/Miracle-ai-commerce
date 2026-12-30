@@ -84,11 +84,11 @@ export const COD_FIELDS: FieldSpec[] = [
   },
   {
     key: "email",
-    label: "Email (optional)",
+    label: "Email",
     type: "email",
     autocomplete: "email",
     max: 120,
-    required: false,
+    required: true,
   },
 ];
 
@@ -138,7 +138,7 @@ export const FILL_JS = String.raw`(function () {
     var complete = true;
     for (k in keys) {
       var f = get("f-" + k);
-      if (!f || (k !== "email" && !f.value) || (f.checkValidity && !f.checkValidity())) complete = false;
+      if (!f || !f.value || (f.checkValidity && !f.checkValidity())) complete = false;
     }
     if (complete) {
       var val = function (key) { return get("f-" + key).value; };
@@ -146,7 +146,6 @@ export const FILL_JS = String.raw`(function () {
       get("s-phone").textContent = val("phone");
       get("s-address").textContent = val("address") + ", " + val("city") + ", " + val("state") + " " + val("pin");
       get("s-email").textContent = val("email");
-      get("s-email").hidden = !val("email");
       fields.hidden = true;
       box.hidden = false;
       get("edit").onclick = function () { box.hidden = true; fields.hidden = false; get("f-name").focus(); };
@@ -246,7 +245,7 @@ export function codCodeHtml(i: {
   const hidden = `<input type="hidden" name="checkout" value="${esc(i.checkoutId)}">`;
   const where = i.sentTo
     ? `the code sent to ${i.sentTo}`
-    : "the code sent to your mobile";
+    : "the 6-digit code we sent you";
   return doc(
     `Enter your code: ${i.storeName}`,
     `<h1>Enter the code</h1>

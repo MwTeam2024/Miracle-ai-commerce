@@ -27,7 +27,7 @@ const FIELDS = {
   city: "Pune",
   state: "Maharashtra",
   pin: "411005",
-  email: "",
+  email: "asha@example.com",
 };
 
 describe("details page", () => {
@@ -188,7 +188,7 @@ describe("fill script (browser)", () => {
 
   it("shows only a short summary when the chat gave every detail, and the fields again on Change details", () => {
     const { els } = run(
-      "#name=Asha%20Verma&phone=9876543210&address=12%20MG%20Road&city=Pune&state=Maharashtra&pin=411005",
+      "#name=Asha%20Verma&phone=9876543210&address=12%20MG%20Road&city=Pune&state=Maharashtra&pin=411005&email=asha%40example.com",
     );
     expect(els.fields.hidden).toBe(true);
     expect(els["from-chat"].hidden).toBe(false);
@@ -196,10 +196,17 @@ describe("fill script (browser)", () => {
     expect(els["s-address"].textContent).toBe(
       "12 MG Road, Pune, Maharashtra 411005",
     );
-    expect(els["s-email"].hidden).toBe(true); // no email given
+    expect(els["s-email"].textContent).toBe("asha@example.com");
     els.edit.onclick?.();
     expect(els.fields.hidden).toBe(false);
     expect(els["from-chat"].hidden).toBe(true);
+  });
+
+  it("keeps the full form when only the email is missing", () => {
+    const { els } = run(
+      "#name=Asha%20Verma&phone=9876543210&address=12%20MG%20Road&city=Pune&state=Maharashtra&pin=411005",
+    );
+    expect(els.fields.hidden).toBe(false);
   });
 
   it("keeps the full form when a detail is missing", () => {
@@ -314,7 +321,7 @@ describe("steps (through the same tools as MCP)", () => {
         city: "Pune",
         state: "Maharashtra",
         pincode: "411005",
-        email: undefined,
+        email: "asha@example.com",
       },
     });
   });

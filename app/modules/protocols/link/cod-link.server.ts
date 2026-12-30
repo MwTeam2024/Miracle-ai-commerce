@@ -72,7 +72,7 @@ export async function startCodOrder(
         city: f.city,
         state: f.state,
         pincode: f.pin,
-        email: f.email || undefined,
+        email: f.email,
       },
     },
     ctx,

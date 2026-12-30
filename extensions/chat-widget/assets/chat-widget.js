@@ -528,7 +528,7 @@
           city: city.value,
           state: state.value,
           pincode: pin.value,
-          email: email.value || undefined,
+          email: email.value,
         },
       }).then(function (r) {
         go.disabled = false;

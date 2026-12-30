@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Channel, Checkout } from "@prisma/client";
 import { forMerchant, systemDb } from "../../db.server";
+import { appUrl } from "../../env.server";
 import { liveCheckVariants } from "../catalog/live.server";
 import { formatMoney, sameMoney, toAmount } from "../catalog/money";
 import { adminFor, loadMerchant } from "../merchants/access.server";
@@ -15,6 +16,7 @@ import { getCart, loadCart, setCartBuyer, tagCartForCheckout } from "./cart.serv
 import { CommerceError } from "./errors";
 import { checkIndianAddress, type CodDetailsInput, type IndianAddress } from "./india";
 import { recordOrderFromCheckout } from "./orders.server";
+import { codConfirmPrompt, codConfirmUrl } from "./cod-confirm";
 
 // Checkouts (spec section 9). Every mode needs an explicit buyer confirmation:
 //   online        Shopify checkout: the buyer pays on the store's own checkout page (checkoutUrl of the cart).
@@ -47,6 +49,8 @@ export type CheckoutView = {
   breakdown?: { subtotal_text: string; shipping_text: string; tax_text: string | null; taxes_included: boolean };
   checkout_url?: string | null;
   payment_url?: string | null;
+  /** Cash on Delivery from an outside AI app: our page where the buyer types the code (never in the chat). */
+  confirm_url?: string;
   otp?: { required: boolean; sent_to: string | null; expires_in_minutes: number }; // never the code itself
   order?: { name: string; financial_status: string | null } | null;
   next_step: string;
@@ -60,24 +64,25 @@ const METHOD_OF: Record<Checkout["mode"], CheckoutMethod> = {
 };
 
 async function storeOf(merchantId: string) {
-  const m = await systemDb.merchant.findUniqueOrThrow({ where: { id: merchantId }, select: { id: true, name: true } });
-  return { id: m.id, name: m.name };
+  const m = await systemDb.merchant.findUniqueOrThrow({ where: { id: merchantId }, select: { id: true, name: true, shopDomain: true } });
+  return { id: m.id, name: m.name, shopDomain: m.shopDomain };
 }
 
 async function viewOf(c: Checkout, extra: Partial<CheckoutView> = {}): Promise<CheckoutView> {
   const method = METHOD_OF[c.mode];
+  const { shopDomain, ...store } = await storeOf(c.merchantId);
   const order = c.status === "COMPLETED" ? await systemDb.order.findFirst({ where: { checkoutId: c.id }, select: { name: true, financialStatus: true } }) : null;
   const next: Record<string, string> = {
     online: "Give the buyer checkout_url. They enter their address and pay on the store's checkout page.",
     payment_link: "Give the buyer payment_url. The order is placed when they pay.",
     cod:
       c.status === "AWAITING_CONFIRMATION"
-        ? "Ask the buyer for the 6-digit code sent to their phone, then call confirm_checkout with it."
+        ? "Ask the buyer for the 6-digit code we sent them, then call confirm_checkout with it."
         : "Tell the buyer their order number. They pay in cash on delivery.",
   };
   return {
     checkout_id: c.id,
-    store: await storeOf(c.merchantId),
+    store,
     method,
     status: c.status,
     total: c.total != null ? String(c.total) : null,
@@ -103,6 +108,10 @@ async function viewOf(c: Checkout, extra: Partial<CheckoutView> = {}): Promise<C
     order: order ? { name: order.name, financial_status: order.financialStatus } : null,
     next_step: c.status === "COMPLETED" && method !== "cod" ? "The order is placed." : next[method],
     ...extra,
+    // Outside AI apps: the buyer types the code on our page, so it never passes through the chat.
+    ...(c.channel === "MCP" && c.mode === "COD_DRAFT_ORDER" && c.status === "AWAITING_CONFIRMATION"
+      ? codConfirmPrompt(codConfirmUrl(appUrl(), shopDomain, c.id))
+      : {}),
   };
 }
 
@@ -408,13 +417,14 @@ export async function confirmCheckout(opts: { checkoutId: string; otp?: string; 
   const db = forMerchant(c.merchantId);
 
   if (opts.resend) {
+    if (!c.otpHash) throw new CommerceError("EXPIRED", "This order is already being placed. Please wait a moment.");
     if (c.otpSends >= OTP_MAX_SENDS) throw new CommerceError("OTP_LIMIT", "Too many codes were sent. Please start again later.");
     const merchant = await loadMerchant(c.merchantId);
     const address: IndianAddress = JSON.parse(await decrypt(c.buyerDataEnc!, c.id));
     const code = newCode();
     const lock = await db.checkout.updateMany({
       where: { id: c.id, status: "AWAITING_CONFIRMATION", otpSends: c.otpSends },
-      data: { otpHash: codeHash(c.id, code), otpExpiresAt: new Date(Date.now() + OTP_TTL_MS), otpAttempts: 0, otpSends: { increment: 1 } },
+      data: { otpSends: { increment: 1 } }, // the old code stays valid until the new one is on its way
     });
     if (!lock.count) throw new CommerceError("EXPIRED", "Please try again.");
     const delivery = await deliverCode({
@@ -427,7 +437,15 @@ export async function confirmCheckout(opts: { checkoutId: string; otp?: string; 
     }).catch(() => {
       throw new CommerceError("UNAVAILABLE", "We could not send the code. Please try again.");
     });
-    await db.checkout.update({ where: { id: c.id }, data: { otpTestCodeEnc: delivery.mode === "test" ? await encrypt(code, testCodeAad(c.id)) : null } });
+    await db.checkout.updateMany({
+      where: { id: c.id, status: "AWAITING_CONFIRMATION", otpHash: c.otpHash },
+      data: {
+        otpHash: codeHash(c.id, code),
+        otpExpiresAt: new Date(Date.now() + OTP_TTL_MS),
+        otpAttempts: 0,
+        otpTestCodeEnc: delivery.mode === "test" ? await encrypt(code, testCodeAad(c.id)) : null,
+      },
+    });
     return viewOf(c, codOtpPrompt(delivery, address.phoneMasked));
   }
 
@@ -441,7 +459,7 @@ export async function confirmCheckout(opts: { checkoutId: string; otp?: string; 
       await db.checkout.updateMany({ where: { id: c.id, status: "AWAITING_CONFIRMATION" }, data: { status: "CANCELLED", otpHash: null, otpTestCodeEnc: null, buyerDataEnc: null } });
       throw new CommerceError("OTP_LIMIT", "Too many wrong codes. The order request was cancelled.");
     }
-    throw new CommerceError("OTP_WRONG", "That code is not right. Please check the SMS and try again.");
+    throw new CommerceError("OTP_WRONG", "That code is not right. Please check the message we sent and try again.");
   }
 
   // Only one request may place the order: the one that clears the code hash.

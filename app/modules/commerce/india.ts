@@ -49,7 +49,7 @@ export type IndianAddress = {
   stateCode: string;
   stateName: string;
   zip: string;
-  email: string | null;
+  email: string;
 };
 
 const bad = (field: string, message: string) =>
@@ -71,7 +71,8 @@ export function checkIndianAddress(raw: CodDetailsInput | undefined): IndianAddr
   if (city.length < 2 || city.length > 50) throw bad("city", "Please give the city.");
   if (!stateCode) throw bad("state", "Please give the state (for example Punjab or Delhi).");
   if (!/^[1-9]\d{5}$/.test(zip)) throw bad("pincode", "Please give the 6-digit pincode.");
-  if (emailRaw && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw)) throw bad("email", "That email address does not look right.");
+  if (!emailRaw) throw bad("email", "Please give the email address.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw)) throw bad("email", "That email address does not look right.");
 
   const [firstName, ...rest] = name.split(" ");
   return {
@@ -85,6 +86,6 @@ export function checkIndianAddress(raw: CodDetailsInput | undefined): IndianAddr
     stateCode,
     stateName: STATE_NAMES[stateCode],
     zip,
-    email: emailRaw ? emailRaw.toLowerCase() : null,
+    email: emailRaw.toLowerCase(),
   };
 }

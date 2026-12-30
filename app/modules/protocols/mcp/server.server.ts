@@ -69,7 +69,7 @@ async function instructions(ctx: ToolContext) {
     (cod ? ", or cod (Cash on Delivery, only stores in India that offer it)" : "") +
     ". Never choose for them.\n" +
     "4. After the buyer says yes: create_checkout with buyer_confirmed=true and give the buyer the URL." +
-    (cod ? " cod: collect name, mobile, address, city, state and PIN code from the buyer, then ask for the 6-digit code they receive and call confirm_checkout." : "") +
+    (cod ? " cod: collect name, mobile, email, address, city, state and PIN code (all required) from the buyer, then give them confirm_url: they type their 6-digit code on that page, never in the chat. When they are done, confirm_checkout with the checkout_id tells the order number." : "") +
     "\n" +
     "5. track_order / retrieve_order_details for order status.\n" +
     "Hosts that show cards display products, cart and checkout to the buyer, so keep your text short there. " +
@@ -97,9 +97,26 @@ function securitySchemes(t: { scope: Scope; buyerOnly: boolean }) {
   return [{ type: "noauth" }, oauth];
 }
 
+/**
+ * confirm_checkout as outside AI apps see it: status only. The Cash on Delivery code is typed on our page
+ * (commerce/cod-confirm.ts), so the model is not offered a field for it.
+ */
+export function forAiApp<T extends { name: string; description: string; inputSchema: any }>(t: T): T {
+  if (t.name !== "confirm_checkout") return t;
+  const { otp: _otp, resend: _resend, ...properties } = t.inputSchema.properties ?? {};
+  return {
+    ...t,
+    title: "Check checkout status",
+    description:
+      "Tells whether a checkout is finished: the order number after the buyer confirmed a Cash on Delivery order on the " +
+      "confirm_url page, or whether an online payment was made. Never ask the buyer for their code.",
+    inputSchema: { ...t.inputSchema, properties },
+  };
+}
+
 function listTools(ctx: ToolContext) {
   const oauth = ctx.buyerLogin === "oauth";
-  return toolList((t) => oauth || !t.buyerOnly).map((t) => {
+  return toolList((t) => oauth || !t.buyerOnly).map(forAiApp).map((t) => {
     const ui = toolUiMeta(t.name);
     const schemes = oauth ? securitySchemes(t) : null;
     const meta = { ...(ui ?? {}), ...(schemes ? { securitySchemes: schemes } : {}) };
